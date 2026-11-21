@@ -259,7 +259,7 @@ func observeApprover(t *testing.T) func() []MCPTransaction {
 
 var mcpAllTools = []string{
 	"list_vault", "get_entry", "search_vault", "decrypt_entry", "get_totp", "add_entry", "delete_entry", "edit_entry",
-	"manage_profiles", "manage_spaces", "cloud_config", "get_history", "generate_password", "cloud_sync", "get_audit_logs",
+	"manage_profiles", "manage_spaces", "get_history", "generate_password", "get_audit_logs",
 	"tx_list", "tx_abort",
 }
 

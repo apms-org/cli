@@ -22,13 +22,11 @@ graph TB
         H[audit.go — Audit Log]
         I[activity.go — Activity & Anomalies]
         K[portability.go — Import/Export]
-        L[apmignore.go — Ignore Rules]
         N[recovery_*.go — Recovery Subsystem]
         O[ephemeral_session.go — Delegated Sessions]
     end
 
     subgraph Integration["Layer 3: Integration"]
-        P[cloud.go — GDrive/GitHub/Dropbox]
         Q[mcp.go — MCP Server]
         R[autofill/ — Windows Daemon]
     end
@@ -78,7 +76,6 @@ The domain layer contains all business logic. It operates entirely in memory aft
 | `audit.go`             | Tamper-evident audit logging                     |
 | `activity.go`          | Activity events and anomaly detection            |
 | `portability.go`       | JSON, CSV, TXT import/export                     |
-| `apmignore.go`         | Ignore rule parsing and filtering                |
 | `recovery_passkey.go`  | WebAuthn passkey recovery                        |
 | `quorum_recovery.go`   | Shamir secret sharing (quorum recovery)          |
 | `recovery_codes.go`    | One-time recovery codes                          |
@@ -89,22 +86,10 @@ The domain layer contains all business logic. It operates entirely in memory aft
 
 | Component  | File(s)         | Protocol            | Purpose                     |
 | :--------- | :-------------- | :------------------ | :-------------------------- |
-| Cloud Sync | `cloud.go`      | REST / OAuth2 / PAT | Multi-provider vault sync   |
 | MCP Server | `mcp.go`        | stdio (JSON-RPC)    | AI assistant vault access   |
 | Autofill   | `autofill/*.go` | HTTP (loopback)     | Windows keystroke injection |
 | Browser bridge | `desktop_bridge*.go`, `bridge_cmd.go` | HTTP (loopback) | Browser extension: fill, save, passkeys |
 | Website icons | `icons.go` | HTTPS to each site | Fetch and cache login logos |
-
-### Cloud Provider Architecture
-
-Each cloud provider follows the same interface:
-
-1. **Init** → Configure OAuth/PAT credentials
-2. **Sync** → Upload encrypted vault blob
-3. **Get** → Download remote vault blob
-4. **Reset** → Clear provider configuration
-
-Credentials are stored encrypted inside the vault itself.
 
 ### MCP Server Architecture
 
@@ -169,7 +154,6 @@ sequenceDiagram
 | :--------------- | :-------------------------- | :----------------------- |
 | Vault encryption | All entry data, credentials | Master password, keys    |
 | Session boundary | Decrypted vault (in memory) | Persisted data (on disk) |
-| Cloud boundary   | Encrypted blob (APMVAULT)   | Plaintext entries        |
 | MCP boundary     | Permitted data (per scope)  | Unauthorized data        |
 
 ---

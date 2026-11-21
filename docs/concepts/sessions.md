@@ -150,7 +150,6 @@ pm session revoke ID # Revoke a specific session
 | `pm add`        |        ✅         |      ❌       |      ❌       |
 | `pm get` edit/delete actions | ✅ | ❌ | ❌ |
 | `pm totp`       |        ✅         |      ✅       |      ✅       |
-| `pm cloud sync` |        ✅         |      ❌       |      ❌       |
 | `pm watchtower` |        ✅         |      ✅       |      ✅       |
 | `pm audit`      |        ❌         |      ✅       |      ✅       |
 | `pm info`       |        ❌         |      ✅       |      ✅       |

@@ -102,22 +102,6 @@ Ephemeral sessions can be bound to host, PID, and agent identity.
 - `pm policy show`
 - `pm policy clear`
 
-### Cloud
-
-- `pm cloud init [gdrive|github|dropbox|all]`
-- `pm cloud sync [gdrive|github|dropbox]`
-- `pm cloud auto-sync`
-- `pm cloud get [gdrive|github|dropbox] [retrieval_key|repo]`
-- `pm cloud diff [gdrive|github|dropbox]`
-- `pm cloud delete [gdrive]`
-- `pm cloud reset`
-
-Notes:
-
-- Google Drive and Dropbox support `APM_PUBLIC` and `self_hosted` modes.
-- GitHub uses token-based auth and a repository target.
-- `cloud get` can work with provider identifiers such as repo, file ID, or Dropbox path.
-
 ### Browser extension
 
 - `pm extension link [--browser chrome,edge] [--id <extension id>] [--no-wait]`

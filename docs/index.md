@@ -5,14 +5,14 @@ APM is a Go-based password manager with two binaries:
 - `pm` for personal vaults
 - `pm-team` for shared organizational vaults
 
-The source tree implements more than a basic password CLI. It includes sessions, recovery, cloud sync, MCP access, Windows autofill, shell injection alongside the core encrypted vault.
+The source tree implements more than a basic password CLI. It includes sessions, recovery, MCP access, Windows autofill, shell injection alongside the core encrypted vault.
 
 ## What APM currently does
 
 - Stores 25 personal secret types in one encrypted vault.
 - Uses explicit unlock sessions with expiry and inactivity controls.
 - Supports delegated ephemeral sessions for automation and AI-agent access.
-- Syncs encrypted vault blobs to Google Drive, GitHub, and Dropbox.
+- Keeps the vault in one local file you can move between machines with `pm export` and `pm import`.
 - Exposes a built-in MCP server with scoped tokens and mutation previews.
 - Offers Windows autofill and autocomplete support plus shell-side secret injection.
 - Serves the APM browser extension (logins, one-time codes, passkeys) from the desktop app, or, after `pm extension link`, from `pm` started by the browser itself when the app is closed.
@@ -48,8 +48,6 @@ go build -o pm-team .
 ### [Guides](guides/index.md)
 
 - [Vault management](guides/vault-management.md)
-- [Cloud synchronization](guides/cloud-sync.md)
-- [Using `.apmignore`](guides/apmignore.md)
 - [Injecting secrets into your shell](guides/inject.md)
 - [Generating TOTP codes](guides/totp.md)
 - [Managing sessions](guides/sessions.md)
@@ -67,7 +65,6 @@ go build -o pm-team .
 - [Security profiles](concepts/security-profiles.md)
 - [Policy engine](concepts/policy-engine.md)
 - [Sessions](concepts/sessions.md)
-- [Cloud sync](concepts/cloud-sync.md)
 - [MCP](concepts/mcp.md)
 - [Recovery](concepts/recovery.md)
 
@@ -78,7 +75,6 @@ go build -o pm-team .
 - [Environment variables](reference/environment-variables.md)
 - [MCP tools](reference/mcp-tools.md)
 - [Policies](reference/policies.md)
-- [`.apmignore`](reference/apmignore.md)
 
 ### [Team](team/index.md)
 

@@ -143,4 +143,4 @@ When importing:
 ## Next Steps
 
 - **[Vault Management](vault-management.md)** — Organizing imported entries
-- **[Cloud Sync](cloud-sync.md)** — Sync your vault after importing
+- **[Storage](../reference/storage.md)** — Where the vault and its state are stored

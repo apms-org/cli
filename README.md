@@ -24,7 +24,7 @@ APM is a fast, zero-knowledge CLI password manager written in Go and Rust. It st
 - **Zero-knowledge** — your master password is never stored. Three separate 32-byte keys are derived using Argon2id. No one but you can decrypt your vault.
 - **Dual encryption** — choose AES-256-GCM or XChaCha20-Poly1305. Double-layer integrity via HMAC-SHA256 on top of AEAD authentication.
 - **Portable** — one vault file, one binary. Take your vault anywhere.
-- **Optional cloud** — sync to Google Drive, GitHub, or Dropbox. Fully opt-in; no account required to use APM.
+- **Local** — the vault is stored on your machine, with no account required. Move it between machines with `pm export` and `pm import`.
 - **AI-ready** — native MCP server with scoped tokens so Claude, Cursor, or any MCP-compatible agent can access your vault safely.
 - **Team-ready** — full RBAC, departments, approval workflows, and shared vaults in `pm-team`.
 
@@ -93,13 +93,6 @@ APM supports **25 structured secret types** with validated fields and type-speci
 - Persistent custom ordering
 - Direct copy: `pm totp github`
 - Autofill daemon integration for auto-injecting 2FA codes
-
-**Cloud Sync**
-- Google Drive (OAuth2 PKCE), GitHub (PAT), Dropbox (OAuth2 PKCE)
-- End-to-end encrypted — providers never see plaintext
-- `.apmignore` to filter entries per provider
-- Conflict resolution: overwrite, keep local, or cancel
-- Background auto-sync
 
 **Sessions**
 - Explicit unlock/lock with configurable expiry and inactivity timeout

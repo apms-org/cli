@@ -34,13 +34,10 @@ This page lists the capabilities that are implemented in the current codebase.
 - Quorum share setup and trustee-based recovery
 - Security alert level controls and recovery-related status commands
 
-## Cloud sync
+## Local storage
 
-- Google Drive sync
-- GitHub sync
-- Dropbox sync
-- Provider diff and selective merge flow
-- Provider-specific `.apmignore` filtering before upload
+- The vault is one encrypted file stored locally
+- Move it between machines with `pm export` and `pm import`
 
 ## Browser extension
 

@@ -76,7 +76,7 @@ Each tool has a permission of the same name. A newly allowed assistant may use:
 | `tx_list`           | List its requests                              |
 | `tx_abort`          | Withdraw one of its requests                   |
 
-`manage_profiles`, `manage_spaces`, `cloud_config`, `cloud_sync`, `get_history` and `get_audit_logs` are off for a new assistant, because they apply without asking you. Turn them on per assistant in **Settings → AI access**. The list a new assistant gets is the `default_perms` setting (see [Settings](#settings)).
+`manage_profiles`, `manage_spaces`, `get_history` and `get_audit_logs` are off for a new assistant, because they apply without asking you. Turn them on per assistant in **Settings → AI access**. The list a new assistant gets is the `default_perms` setting (see [Settings](#settings)).
 
 APM reads the assistant's permissions on every tool call, so a change or a revoke applies from its next call. A call without the permission returns `Denied. <assistant> isn't allowed to use <tool>.`
 
@@ -190,8 +190,8 @@ The legacy scopes map to tools:
 | :-------- | :--------------------------------------------------------------------- |
 | `read`    | `list_vault`, `search_vault`                                           |
 | `secrets` | `get_entry`, `decrypt_entry`, `get_totp`                               |
-| `write`   | `add_entry`, `edit_entry`, `delete_entry`, `manage_spaces`, `cloud_sync` |
-| `admin`   | `manage_profiles`, `cloud_config`, `get_history`, `get_audit_logs`     |
+| `write`   | `add_entry`, `edit_entry`, `delete_entry`, `manage_spaces`             |
+| `admin`   | `manage_profiles`, `get_history`, `get_audit_logs`                     |
 
 ---
 

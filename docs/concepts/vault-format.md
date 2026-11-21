@@ -133,7 +133,6 @@ The decrypted JSON payload contains the full `Vault` struct:
   "security_level": 2,
   "current_space": "default",
   "spaces": ["default", "Work", "Personal"],
-  "cloud_config": {...},
   "mcp_tokens": [...],
   "secret_telemetry": {...},
   "history": [...],

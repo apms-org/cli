@@ -144,7 +144,7 @@ The DEK slot stores the vault's encryption key, encrypted under the recovery key
 
 ## Data Encryption (Standalone)
 
-APM provides standalone `EncryptData` and `DecryptData` functions for encrypting arbitrary data (used internally for export encryption, cloud token storage, etc.):
+APM provides standalone `EncryptData` and `DecryptData` functions for encrypting arbitrary data (used internally for encrypted exports and session files):
 
 ```
 password + data → Argon2id(password, random_salt) → AES-256-GCM(key, data) → encrypted_blob

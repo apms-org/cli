@@ -125,7 +125,6 @@ pm space remove DevOps
 
 - **Adding** — New entries inherit the active space
 - **Searching** — `pm get` searches within the active space by default
-- **Cloud sync** — Spaces can be excluded via `.apmignore`
 - **TOTP** — TOTP entries are space-aware
 
 ---
@@ -231,7 +230,7 @@ pm audit
 Every vault interaction is logged with:
 
 - **Timestamp** — When the action occurred
-- **Action** — What was done (e.g., `ENTRY_ADDED`, `VAULT_UNLOCKED`, `CLOUD_SYNCED`)
+- **Action** — What was done (e.g., `ENTRY_ADDED`, `VAULT_UNLOCKED`)
 - **User** — System username
 - **Hostname** — Machine name
 
@@ -256,6 +255,6 @@ Displays the active cryptographic parameters:
 
 ## Next Steps
 
-- **[Cloud Synchronization](cloud-sync.md)** — Sync your vault across devices
+- **[Import and export](import-export.md)** — Move your vault to another machine
 - **[Sessions](sessions.md)** — Advanced session management
 - **[CLI Reference](../reference/cli.md)** — Every command in detail

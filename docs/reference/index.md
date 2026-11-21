@@ -7,7 +7,6 @@ This section is the factual lookup layer for the current repo state.
 - [Environment variables](environment-variables.md)
 - [MCP tools](mcp-tools.md)
 - [Policies](policies.md)
-- [`.apmignore`](apmignore.md)
 
 ## Scope
 

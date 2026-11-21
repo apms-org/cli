@@ -38,7 +38,7 @@ The first time Claude Code starts APM, approve it in the prompt.
 
 The first time the assistant starts `pm mcp serve`, APM asks **Claude Code wants to use your vault**. Allow it with Touch ID or **Allow**; on a Mac without Touch ID, press Space. **Don't allow** or Esc declines. Tool calls made before you answer wait for it. If the assistant stops before you answer, the request is withdrawn. If you decline, or don't answer within 2 minutes, every tool returns `APM didn't allow <assistant>. Ask again by restarting <assistant>.`
 
-A newly allowed assistant can list, search and read items, read 2FA codes, generate passwords, and ask to add, change or delete items. Tools that apply without asking you (spaces, profiles, cloud sync and config, history, audit logs) are off until you turn them on in **Settings → AI access**. See [Permissions](../concepts/mcp.md#permissions).
+A newly allowed assistant can list, search and read items, read 2FA codes, generate passwords, and ask to add, change or delete items. Tools that apply without asking you (spaces, profiles, history, audit logs) are off until you turn them on in **Settings → AI access**. See [Permissions](../concepts/mcp.md#permissions).
 
 ## Manage assistants
 
@@ -116,7 +116,6 @@ The MCP implementation covers more than simple vault reads. The current server c
 - entry mutation
 - spaces
 - profiles
-- cloud sync and cloud config
 - audit or history access
 
 See the MCP tools reference for the exact schemas in this repo.

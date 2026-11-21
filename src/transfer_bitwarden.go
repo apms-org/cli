@@ -617,6 +617,19 @@ func bwLeftovers(it *TransferItem, m map[string]string, used ...string) {
 	}
 }
 
+// splitCamelCase turns a field key like "passwordRevisionDate" into
+// "password Revision Date" so leftover fields read as labels.
+func splitCamelCase(value string) string {
+	var out []rune
+	for i, r := range value {
+		if i > 0 && r >= 'A' && r <= 'Z' {
+			out = append(out, ' ')
+		}
+		out = append(out, r)
+	}
+	return string(out)
+}
+
 func bwDate(s string) string {
 	if t := ParseTransferTime(s); !t.IsZero() {
 		return t.Format("2006-01-02")

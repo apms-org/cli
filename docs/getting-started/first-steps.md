@@ -15,7 +15,6 @@ pm setup
 - choosing or changing the active crypto profile
 - selecting the cipher for new vaults
 - creating spaces
-- configuring cloud sync
 
 The default vault path is `vault.dat` beside the binary unless `APM_VAULT_PATH` is set.
 
@@ -96,7 +95,7 @@ Useful early commands:
 - `pm totp [entry_name]` for one-off TOTP retrieval
 - `pm gen` for password generation
 - `pm cinfo` for vault crypto parameters
-- `pm loaded` to inspect loaded policies and `.apmignore`
+- `pm loaded` to inspect loaded policies
 
 ## 6. Lock when done
 
@@ -108,20 +107,14 @@ pm lock
 
 ## 7. Optional next steps
 
-### Cloud sync
+### Moving the vault to another machine
+
+The vault is stored locally in one file. To move it, export it encrypted and import it on the other machine:
 
 ```bash
-pm cloud init
-pm cloud sync
+pm export --encrypt --files -o vault-backup.json
+pm import vault-backup.json
 ```
-
-Supported providers:
-
-- Google Drive
-- GitHub
-- Dropbox
-
-Google Drive and Dropbox each support `APM_PUBLIC` and `self_hosted` modes. GitHub uses a token plus `owner/repo`.
 
 ### Delegated sessions
 

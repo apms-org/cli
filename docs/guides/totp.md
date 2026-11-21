@@ -57,7 +57,7 @@ This fuzzy-matches the entry name and copies the current code to your clipboard.
 
 ## TOTP Order Persistence
 
-When you reorder entries in the interactive TOTP view (using ++u++ and ++d++ keys), the ordering is **persisted in your encrypted vault**. This means your most-used 2FA accounts stay at the top across sessions and devices (via cloud sync).
+When you reorder entries in the interactive TOTP view (using ++u++ and ++d++ keys), the ordering is **persisted in your encrypted vault**. This means your most-used 2FA accounts stay at the top across sessions, and the order moves with the vault when you export and import it.
 
 ---
 

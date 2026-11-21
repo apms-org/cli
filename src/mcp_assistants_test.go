@@ -30,7 +30,7 @@ func TestMCPAssistantGrants(t *testing.T) {
 	if !reflect.DeepEqual(a.Perms, mustValidPerms(t, DefaultMCPAssistantPerms())) {
 		t.Fatalf("new grant perms = %v", a.Perms)
 	}
-	for _, p := range []string{"manage_profiles", "manage_spaces", "cloud_config", "cloud_sync", "get_history", "get_audit_logs"} {
+	for _, p := range []string{"manage_profiles", "manage_spaces", "get_history", "get_audit_logs"} {
 		if hasPermission(a.Perms, p) {
 			t.Fatalf("a new assistant may use %s without the user adding it", p)
 		}
@@ -402,5 +402,35 @@ func TestExpandMCPConfigPath(t *testing.T) {
 	}
 	if ExpandMCPConfigPath("") != "" {
 		t.Fatal("empty path expanded")
+	}
+}
+
+// A grant saved by an older pm can name a tool that no longer exists. It
+// still loads, keeps the tools that remain, and can be edited.
+func TestMCPAssistantDropsRetiredPerms(t *testing.T) {
+	isolateMCPState(t)
+	a, err := AllowMCPAssistant("Claude Code", "claude-code", "claude-code", []string{"list_vault"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := readMCPAssistantStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored := store.Assistants[a.ID]
+	stored.Perms = []string{"list_vault", "retired_tool", "get_totp"}
+	store.Assistants[a.ID] = stored
+	if err := saveMCPAssistantStore(store); err != nil {
+		t.Fatal(err)
+	}
+	got, err := GetMCPAssistant(a.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got.Perms, []string{"list_vault", "get_totp"}) {
+		t.Fatalf("perms = %v", got.Perms)
+	}
+	if _, err := SetMCPAssistantPerms(a.ID, got.Perms); err != nil {
+		t.Fatal(err)
 	}
 }

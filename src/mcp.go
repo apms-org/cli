@@ -34,10 +34,8 @@ var mcpToolPermissions = []string{
 	"edit_entry",
 	"manage_profiles",
 	"manage_spaces",
-	"cloud_config",
 	"get_history",
 	"generate_password",
-	"cloud_sync",
 	"get_audit_logs",
 	"tx_list",
 	"tx_abort",
@@ -58,11 +56,9 @@ var legacyMCPScopePermissions = map[string][]string{
 		"delete_entry",
 		"edit_entry",
 		"manage_spaces",
-		"cloud_sync",
 	},
 	"admin": {
 		"manage_profiles",
-		"cloud_config",
 		"get_history",
 		"get_audit_logs",
 	},
@@ -1052,51 +1048,6 @@ func ServeMCP(opts MCPServeOptions, vaultPath string, transport mcp.Transport) e
 	})
 
 	s.AddTool(&mcp.Tool{
-		Name:        "cloud_config",
-		Description: "Configure cloud sync credentials",
-		InputSchema: map[string]any{
-			"type": "object",
-			"properties": map[string]any{
-				"provider": map[string]any{"type": "string", "enum": []string{"gdrive", "github"}},
-				"token":    map[string]any{"type": "string"},
-				"repo":     map[string]any{"type": "string"},
-			},
-			"required": []string{"provider", "token"},
-		},
-	}, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		if deny := access.check(ctx, req, "cloud_config"); deny != nil {
-			return deny, nil
-		}
-		var args struct {
-			Provider string `json:"provider"`
-			Token    string `json:"token"`
-			Repo     string `json:"repo"`
-		}
-		json.Unmarshal(req.Params.Arguments, &args)
-
-		vault, masterPwd, err := unlockVaultForMCP(vaultPath)
-		if err != nil {
-			return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: "Vault Error"}}}, nil
-		}
-		if r := mcpRefuseNewer(vault); r != nil {
-			return r, nil
-		}
-
-		if args.Provider == "gdrive" {
-			vault.CloudToken = []byte(args.Token)
-		} else {
-			vault.GitHubToken = args.Token
-			vault.GitHubRepo = args.Repo
-		}
-
-		if err := saveVault(vault, masterPwd, vaultPath); err != nil {
-			return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: fmt.Sprintf("Save Error: %v", err)}}}, nil
-		}
-		LogAction("MCP_CLOUD_CONFIG", fmt.Sprintf("Updated %s config", args.Provider))
-		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "Cloud configuration updated"}}}, nil
-	})
-
-	s.AddTool(&mcp.Tool{
 		Name:        "get_history",
 		Description: "View vault item history (audit logs for specific items)",
 		InputSchema: map[string]any{
@@ -1159,70 +1110,6 @@ func ServeMCP(opts MCPServeOptions, vaultPath string, transport mcp.Transport) e
 			return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: "Could not generate a password"}}}, nil
 		}
 		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: pwd}}}, nil
-	})
-
-	s.AddTool(&mcp.Tool{
-		Name:        "cloud_sync",
-		Description: "Trigger cloud sync",
-		InputSchema: map[string]any{"type": "object", "properties": map[string]any{"provider": map[string]any{"type": "string", "enum": []string{"gdrive", "github"}}}, "required": []string{"provider"}},
-	}, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		if deny := access.check(ctx, req, "cloud_sync"); deny != nil {
-			return deny, nil
-		}
-		var args struct {
-			Provider string `json:"provider"`
-		}
-		json.Unmarshal(req.Params.Arguments, &args)
-
-		vault, masterPwd, err := unlockVaultForMCP(vaultPath)
-		if err != nil {
-			return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: "Vault Error"}}}, nil
-		}
-		if r := mcpRefuseNewer(vault); r != nil {
-			return r, nil
-		}
-		if vault.readOnly {
-			return mcpError("Vault Error: " + ErrMCPReadOnly.Error()), nil
-		}
-		cm, err := GetCloudProvider(args.Provider, context.Background(), vault.CloudCredentials, vault.CloudToken, "apm_public")
-		if err != nil {
-			return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: "Cloud Init Error"}}}, nil
-		}
-
-		targetID := vault.CloudFileID
-		if args.Provider == "github" {
-			targetID = vault.GitHubRepo
-		}
-		if targetID == "" {
-			uploadPath, cleanupUpload, prepErr := PrepareCloudUploadVaultPath(vault, masterPwd, vaultPath, args.Provider)
-			if prepErr != nil {
-				return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: fmt.Sprintf("Ignore parse failed: %v", prepErr)}}}, nil
-			}
-			defer cleanupUpload()
-
-			newID, err := cm.UploadVault(uploadPath, vault.RetrievalKey)
-			if err != nil {
-				return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: fmt.Sprintf("Upload failed: %v", err)}}}, nil
-			}
-			if args.Provider == "gdrive" {
-				vault.CloudFileID = newID
-			} else {
-				vault.GitHubRepo = newID
-			}
-			saveVault(vault, masterPwd, vaultPath)
-			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: fmt.Sprintf("Uploaded to %s (ID: %s)", args.Provider, newID)}}}, nil
-		}
-		uploadPath, cleanupUpload, prepErr := PrepareCloudUploadVaultPath(vault, masterPwd, vaultPath, args.Provider)
-		if prepErr != nil {
-			return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: fmt.Sprintf("Ignore parse failed: %v", prepErr)}}}, nil
-		}
-		defer cleanupUpload()
-
-		if err := cm.SyncVault(uploadPath, targetID); err != nil {
-			return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: fmt.Sprintf("Sync failed: %v", err)}}}, nil
-		}
-		LogAction("MCP_CLOUD_SYNC", fmt.Sprintf("Synced to %s", args.Provider))
-		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "Sync successful"}}}, nil
 	})
 
 	s.AddTool(&mcp.Tool{

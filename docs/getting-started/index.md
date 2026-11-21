@@ -16,7 +16,7 @@ Welcome to APM. This section covers everything you need to go from zero to a ful
 
 -   **[Features](features.md)**
 
-    A bird's-eye view of every APM capability, from secret types and cloud sync to AI integration.
+    A bird's-eye view of every APM capability, from secret types and sessions to AI integration.
 
 -   **[Getting Help](help.md)**
 
@@ -38,4 +38,4 @@ By the end of this section you will have:
 2. Created an encrypted vault with a strong master password
 3. Added, searched, and retrieved secrets
 4. Understood the lock/unlock session model
-5. Optionally set up cloud sync and autofill
+5. Optionally set up autofill

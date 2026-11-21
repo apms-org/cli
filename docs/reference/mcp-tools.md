@@ -6,7 +6,7 @@ Complete reference for every tool exposed by the APM MCP server, including schem
 
 ## Permissions
 
-Assistants set up with `pm mcp add` are [paired](../concepts/mcp.md#pairing): you allow each one in APM the first time it connects. Each tool has a permission with the tool's own name (`list_vault`, `add_entry`, ...). A newly allowed assistant may use `list_vault`, `search_vault`, `get_entry`, `decrypt_entry`, `get_totp`, `generate_password`, `add_entry`, `edit_entry`, `delete_entry`, `tx_list` and `tx_abort`. `manage_profiles`, `manage_spaces`, `cloud_config`, `cloud_sync`, `get_history` and `get_audit_logs` apply without asking you, so they're off until you turn them on in **Settings → AI access**.
+Assistants set up with `pm mcp add` are [paired](../concepts/mcp.md#pairing): you allow each one in APM the first time it connects. Each tool has a permission with the tool's own name (`list_vault`, `add_entry`, ...). A newly allowed assistant may use `list_vault`, `search_vault`, `get_entry`, `decrypt_entry`, `get_totp`, `generate_password`, `add_entry`, `edit_entry`, `delete_entry`, `tx_list` and `tx_abort`. `manage_profiles`, `manage_spaces`, `get_history` and `get_audit_logs` apply without asking you, so they're off until you turn them on in **Settings → AI access**.
 
 APM checks the assistant's permissions on every call, so a change or a revoke applies to its next call. Calls return:
 
@@ -175,27 +175,11 @@ Create, switch, or remove spaces.
 
 ---
 
-### `cloud_sync`
-
-Trigger a cloud synchronization.
-
-**Required scope:** `write`
-
----
-
 ## Admin Tools
 
 ### `manage_profiles`
 
 View or change the encryption profile.
-
-**Required scope:** `admin`
-
----
-
-### `cloud_config`
-
-View or modify cloud provider configuration.
 
 **Required scope:** `admin`
 

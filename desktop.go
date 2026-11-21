@@ -142,14 +142,12 @@ type desktopServer struct {
 	unlockSource  string
 	rec           *recoverState
 	emailSetup    *emailSetupState
-	diffs         map[string][]src.VaultDiffChange
 	knownTx       map[string]bool
 	touchAvail    int
 	touchConf     int
 	touchMu       sync.Mutex
 	touchSeq      int64
 	touchWait     map[int64]chan touchReply
-	autoSync      *time.Timer
 	watchTimer    *time.Timer
 	bridge        *desktopBridge
 	sink          func(event string, data any)
@@ -188,7 +186,6 @@ func newDesktopServer(out io.Writer) *desktopServer {
 
 	s := &desktopServer{
 		vaultPath:  vaultPath,
-		diffs:      map[string][]src.VaultDiffChange{},
 		knownTx:    map[string]bool{},
 		touchAvail: -1,
 		touchConf:  -1,
@@ -422,13 +419,8 @@ func (s *desktopServer) dropKey() {
 	s.vault = nil
 	s.password = ""
 	s.readonlyUntil = time.Time{}
-	s.diffs = map[string][]src.VaultDiffChange{}
 	s.transfers = nil
 	s.emailSetup = nil
-	if s.autoSync != nil {
-		s.autoSync.Stop()
-		s.autoSync = nil
-	}
 }
 
 func (s *desktopServer) writeVault(data []byte, recordCommit bool, note string) error {
@@ -456,11 +448,7 @@ func (s *desktopServer) save(note string) error {
 	if err != nil {
 		return err
 	}
-	if err := s.writeVault(data, true, note); err != nil {
-		return err
-	}
-	s.scheduleAutoSync()
-	return nil
+	return s.writeVault(data, true, note)
 }
 
 func (s *desktopServer) saveQuiet() error {
@@ -1256,80 +1244,6 @@ func (s *desktopServer) recoveryView() map[string]any {
 	}
 }
 
-func (s *desktopServer) ignoreInfo() (string, string) {
-	_, path, _ := src.LoadIgnoreConfigForVault(s.vaultPath)
-	if path == "" {
-		path = filepath.Join(filepath.Dir(s.vaultPath), src.APMIgnoreFileName)
-	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return "", path
-	}
-	return string(data), path
-}
-
-func (s *desktopServer) providerConnected(provider string) bool {
-	v := s.vault
-	switch provider {
-	case "github":
-		return v.GitHubToken != "" && v.GitHubRepo != ""
-	case "gdrive":
-		return v.CloudFileID != ""
-	case "dropbox":
-		return len(v.DropboxToken) > 0 && v.DropboxFileID != ""
-	}
-	return false
-}
-
-func (s *desktopServer) syncView() map[string]any {
-	v := s.vault
-	d := v.Desktop
-	var lastAll time.Time
-	providers := []map[string]any{}
-	for _, id := range []string{"github", "gdrive", "dropbox"} {
-		p := map[string]any{"id": id, "connected": s.providerConnected(id), "mode": "", "repo": "", "fileId": "", "retrieval": false, "retrievalKey": "", "last": int64(0), "state": "idle", "error": ""}
-		switch id {
-		case "github":
-			p["mode"] = "pat"
-			p["repo"] = v.GitHubRepo
-		case "gdrive":
-			p["mode"] = v.DriveSyncMode
-			p["fileId"] = v.CloudFileID
-			if v.CloudFileID != "" && v.RetrievalKey != "" && (v.LastCloudProvider == "gdrive" || v.DropboxFileID == "") {
-				p["retrieval"] = true
-				p["retrievalKey"] = v.RetrievalKey
-			}
-		case "dropbox":
-			p["mode"] = v.DropboxSyncMode
-			p["fileId"] = v.DropboxFileID
-			if v.DropboxFileID != "" && v.RetrievalKey != "" && (v.LastCloudProvider == "dropbox" || v.CloudFileID == "") {
-				p["retrieval"] = true
-				p["retrievalKey"] = v.RetrievalKey
-			}
-		}
-		if d != nil {
-			if t, ok := d.SyncLast[id]; ok {
-				p["last"] = ms(t)
-				if t.After(lastAll) {
-					lastAll = t
-				}
-				p["state"] = "ok"
-			}
-			if e := d.SyncError[id]; e != "" {
-				p["state"] = "error"
-				p["error"] = e
-			}
-		}
-		providers = append(providers, p)
-	}
-	ignore, ignorePath := s.ignoreInfo()
-	auto := false
-	if d != nil {
-		auto = d.SyncAuto
-	}
-	return map[string]any{"providers": providers, "auto": auto, "lastSync": ms(lastAll), "pending": false, "ignore": ignore, "ignorePath": ignorePath}
-}
-
 func mcpTokenID(token string) string {
 	return sha256Hex([]byte(token))[:12]
 }
@@ -1687,7 +1601,6 @@ func (s *desktopServer) snapshot() map[string]any {
 		"settings":   settings,
 		"bridge":     s.bridge.info(),
 		"recovery":   s.recoveryView(),
-		"sync":       s.syncView(),
 		"mcp":        s.mcpView(),
 		"sessions":   sessionsView(),
 		"cliSession": cliSessionView(),
@@ -1697,27 +1610,6 @@ func (s *desktopServer) snapshot() map[string]any {
 	}
 	s.formatView(snap)
 	return snap
-}
-
-func (s *desktopServer) scheduleAutoSync() {
-	if s.vault == nil || s.vault.Desktop == nil || !s.vault.Desktop.SyncAuto {
-		return
-	}
-	any := false
-	for _, p := range []string{"github", "gdrive", "dropbox"} {
-		if s.providerConnected(p) {
-			any = true
-		}
-	}
-	if !any {
-		return
-	}
-	if s.autoSync != nil {
-		s.autoSync.Stop()
-	}
-	s.autoSync = time.AfterFunc(2*time.Second, func() {
-		_, _ = s.syncNow("", true)
-	})
 }
 
 var auditActionPattern = regexp.MustCompile(`^[A-Z][A-Z0-9_]{2,47}$`)

@@ -93,7 +93,7 @@ func TestCLISmoke_LoadedSections(t *testing.T) {
 	vaultPath := filepath.Join(tempDir, "vault.dat")
 	loadedOut := runCommand(t, exec.Command(pmBinary, "--vault", vaultPath, "loaded"))
 
-	for _, section := range []string{"[policies]", "[.apmignore]"} {
+	for _, section := range []string{"[policies]"} {
 		if !strings.Contains(loadedOut, section) {
 			t.Fatalf("expected %s in loaded output, got:\n%s", section, loadedOut)
 		}

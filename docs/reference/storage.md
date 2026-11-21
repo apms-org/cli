@@ -11,7 +11,7 @@ File locations and data layout for all APM artifacts.
 | Default vault | `./vault.dat` (current working directory) |
 | Override      | `APM_VAULT_PATH` environment variable     |
 
-The vault is a single binary file in [V4 format](../concepts/vault-format.md) containing all encrypted entries, configuration, cloud tokens, MCP tokens, and telemetry.
+The vault is a single binary file in [V4 format](../concepts/vault-format.md) containing all encrypted entries, configuration, MCP tokens, and telemetry. It is stored locally only; to move it to another machine, use `pm export` and `pm import`.
 
 ---
 
@@ -76,21 +76,6 @@ These live in the APM config directory: `~/Library/Application Support/apm/` on 
 | `icons/<sha256>.json`   | Its host, image type, fetch time and whether the fetch worked     |
 
 The icon cache holds at most 2000 sites and drops the oldest first. Files are written with mode `0600` in a `0700` directory. The cache is not encrypted and each `.json` file names its host, so treat the folder as a list of sites that have logos. Delete the folder, or choose "Clear icon cache" in the desktop app, to empty it. A logo is fetched only from the site itself, over HTTPS, while the vault is unlocked; failures are retried after 3 days and logos refresh after 30 days.
-
----
-
-## Cloud Configuration
-
-Cloud provider credentials (OAuth tokens, PATs) are stored **inside the encrypted vault** — not in separate files. This ensures they're protected by the same encryption and travel with the vault during sync.
-
----
-
-## .apmignore
-
-| Location                     | Purpose           |
-| :--------------------------- | :---------------- |
-| Same directory as vault file | Primary location  |
-| Current working directory    | Fallback location |
 
 ---
 

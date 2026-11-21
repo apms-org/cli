@@ -64,14 +64,6 @@ Shell-scoped sessions, ephemeral delegated sessions, and their security boundari
 
 <div class="apm-feature-card" markdown>
 
-### [Cloud Synchronization](cloud-sync.md)
-
-Provider comparison, OAuth2 vs PAT, retrieval key mechanics, metadata consent, and end-to-end encryption guarantees.
-
-</div>
-
-<div class="apm-feature-card" markdown>
-
 ### [MCP Server](mcp.md)
 
 Model Context Protocol internals — permission scopes, transaction guardrails, and token lifecycle.

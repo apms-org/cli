@@ -14,8 +14,8 @@ pm --help
 
 # Command-specific help
 pm add --help
-pm cloud --help
-pm cloud init --help
+pm export --help
+pm import --help
 pm mcp --help
 pm auth --help
 ```

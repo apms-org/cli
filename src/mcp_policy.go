@@ -155,7 +155,7 @@ func readMCPPolicy() (MCPPolicy, error) {
 		p.AskBeforeSecrets = *f.AskBeforeSecrets
 	}
 	if f.DefaultPerms != nil {
-		if perms, err := ValidateMCPToolPerms(*f.DefaultPerms); err == nil {
+		if perms, err := ValidateMCPToolPerms(knownMCPToolPerms(*f.DefaultPerms)); err == nil {
 			p.DefaultPerms = perms
 		}
 	}

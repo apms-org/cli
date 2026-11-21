@@ -377,29 +377,16 @@ type Vault struct {
 	SoftwareLicenses           []SoftwareLicenseEntry `json:"software_licenses"`
 	LegalContracts             []LegalContractEntry   `json:"legal_contracts"`
 	History                    []HistoryEntry         `json:"history"`
-	RetrievalKey               string                 `json:"retrieval_key,omitempty"`
-	CloudFileID                string                 `json:"cloud_file_id,omitempty"`
-	CloudCredentials           []byte                 `json:"cloud_credentials,omitempty"`
-	CloudToken                 []byte                 `json:"cloud_token,omitempty"`
 	Profile                    string                 `json:"profile,omitempty"`
 	AutocompleteWindowDisabled bool                   `json:"autocomplete_window_disabled,omitempty"`
 
-	AlertEmail                string   `json:"alert_email,omitempty"`
-	AlertsEnabled             bool     `json:"alerts_enabled,omitempty"`
-	AnomalyDetectionEnabled   bool     `json:"anomaly_detection_enabled,omitempty"`
-	LastCloudProvider         string   `json:"last_cloud_provider,omitempty"`
-	DriveSyncMode             string   `json:"drive_sync_mode,omitempty"` // "apm_public" or "self_hosted"
-	DriveKeyMetadataConsent   bool     `json:"drive_key_metadata_consent,omitempty"`
-	GitHubToken               string   `json:"github_token,omitempty"`
-	GitHubRepo                string   `json:"github_repo,omitempty"`
-	DropboxToken              []byte   `json:"dropbox_token,omitempty"`
-	DropboxSyncMode           string   `json:"dropbox_sync_mode,omitempty"`
-	DropboxKeyMetadataConsent bool     `json:"dropbox_key_metadata_consent,omitempty"`
-	DropboxFileID             string   `json:"dropbox_file_id,omitempty"`
-	CurrentSpace              string   `json:"current_space,omitempty"`
-	Spaces                    []string `json:"spaces"`
-	ActivePolicy              Policy   `json:"active_policy,omitempty"`
-	NeedsRepair               bool     `json:"-"`
+	AlertEmail              string   `json:"alert_email,omitempty"`
+	AlertsEnabled           bool     `json:"alerts_enabled,omitempty"`
+	AnomalyDetectionEnabled bool     `json:"anomaly_detection_enabled,omitempty"`
+	CurrentSpace            string   `json:"current_space,omitempty"`
+	Spaces                  []string `json:"spaces"`
+	ActivePolicy            Policy   `json:"active_policy,omitempty"`
+	NeedsRepair             bool     `json:"-"`
 
 	CurrentProfileParams   *CryptoProfile             `json:"-"`
 	AuthKey                []byte                     `json:"-"` // derived auth key for HMAC signing (never serialized)

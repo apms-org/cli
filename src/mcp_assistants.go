@@ -119,6 +119,18 @@ func ValidateMCPToolPerms(perms []string) ([]string, error) {
 	return out, nil
 }
 
+// knownMCPToolPerms drops names that no longer match an MCP tool, so a grant
+// saved by an older version keeps the tools that still exist.
+func knownMCPToolPerms(perms []string) []string {
+	out := []string{}
+	for _, p := range perms {
+		if _, err := ValidateMCPToolPerms([]string{p}); err == nil {
+			out = append(out, strings.TrimSpace(p))
+		}
+	}
+	return out
+}
+
 func getMCPAssistantFile() string {
 	configDir, _ := os.UserConfigDir()
 	apmDir := filepath.Join(configDir, "apm")
@@ -142,6 +154,12 @@ func readMCPAssistantStore() (*mcpAssistantStore, error) {
 	}
 	if store.Assistants == nil {
 		store.Assistants = map[string]MCPAssistant{}
+	}
+	for id, a := range store.Assistants {
+		if a.Perms != nil {
+			a.Perms = knownMCPToolPerms(a.Perms)
+			store.Assistants[id] = a
+		}
 	}
 	return store, nil
 }

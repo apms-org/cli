@@ -63,9 +63,6 @@ type DesktopState struct {
 	Settings     map[string]any           `json:"settings,omitempty"`
 	MCPEnabled   bool                     `json:"mcp_enabled,omitempty"`
 	MCPClients   map[string]bool          `json:"mcp_clients,omitempty"`
-	SyncAuto     bool                     `json:"sync_auto,omitempty"`
-	SyncLast     map[string]time.Time     `json:"sync_last,omitempty"`
-	SyncError    map[string]string        `json:"sync_error,omitempty"`
 	Policy       string                   `json:"policy,omitempty"`
 
 	RecoveryKeyCreated   time.Time `json:"recovery_key_created,omitempty"`

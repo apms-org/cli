@@ -49,4 +49,3 @@ pm-team user role alice manager
 | Delete entries      |   ✅   |   ✅   |    ✅    |   ❌    |   ❌    |
 | Approve requests    |   ✅   |   ✅   |    ✅    |   ❌    |   ❌    |
 | View audit logs     |   ✅   |   ✅   |    ✅    |   ❌    |   ❌    |
-| Manage cloud config |   ✅   |   ✅   |    ❌    |   ❌    |   ❌    |

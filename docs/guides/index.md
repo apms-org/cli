@@ -10,10 +10,8 @@ These guides focus on workflows that are actually present in the current binarie
 - [Generating TOTP codes](totp.md)
 - [Injecting secrets into your shell](inject.md)
 
-## Sync and integration
+## Integration
 
-- [Cloud synchronization](cloud-sync.md)
-- [Using `.apmignore`](apmignore.md)
 - [MCP integration](mcp-integration.md)
 - [Autofill on Windows](../autofill_windows.md)
 

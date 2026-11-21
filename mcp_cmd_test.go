@@ -233,11 +233,11 @@ func TestDesktopMCPConnect(t *testing.T) {
 	if _, err := hMCPAssistantPerms(s, bad); err == nil {
 		t.Fatal("an unknown permission was accepted")
 	}
-	good, _ := json.Marshal(map[string]any{"id": g.ID, "perms": []string{"list_vault", "cloud_sync"}})
+	good, _ := json.Marshal(map[string]any{"id": g.ID, "perms": []string{"list_vault", "get_audit_logs"}})
 	if _, err := hMCPAssistantPerms(s, good); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := src.GetMCPAssistant(g.ID); !reflect.DeepEqual(got.Perms, []string{"list_vault", "cloud_sync"}) {
+	if got, _ := src.GetMCPAssistant(g.ID); !reflect.DeepEqual(got.Perms, []string{"list_vault", "get_audit_logs"}) {
 		t.Fatalf("perms = %v", got.Perms)
 	}
 

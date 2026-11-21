@@ -196,23 +196,6 @@ func checkOrphanedSpaces(v *Vault) []CleanupIssue {
 func checkDeprecatedFields(v *Vault) []CleanupIssue {
 	var issues []CleanupIssue
 
-	// Check for empty cloud configs that take up space
-	if v.CloudFileID == "" && v.CloudToken == nil && v.GitHubToken == "" && v.DropboxToken == nil {
-		// Clean, no cloud config
-	} else if v.CloudFileID == "" && v.GitHubToken == "" && v.DropboxToken == nil {
-		// Cloud token exists but no provider configured - orphaned
-		issues = append(issues, CleanupIssue{
-			Severity: "info",
-			Section:  "cloud",
-			Message:  "Orphaned cloud token with no active provider configured",
-			AutoFix:  true,
-			RemoveFn: func(v *Vault) {
-				v.CloudToken = nil
-				v.CloudCredentials = nil
-			},
-		})
-	}
-
 	// Check for deprecated AutocompleteWindowDisabled (now always disabled in new versions)
 	if !v.AutocompleteWindowDisabled {
 		issues = append(issues, CleanupIssue{
