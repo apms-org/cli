@@ -55,7 +55,7 @@ const (
 var watchNow = time.Now
 
 // activityAlert sends the batched anomaly email. Tests replace it.
-var activityAlert = SendAlert
+var activityAlert = func(v *Vault, n Notice) { SendAlertNotice(v, LevelCritical, n) }
 
 // activityAuditLogs reads the audit log for activity scans. Tests replace it.
 var activityAuditLogs = func() []AuditEntry {
@@ -643,16 +643,18 @@ func alertActivity(v *Vault, events []ActivityEvent) {
 	if !v.AlertsEnabled || !v.AnomalyDetectionEnabled || v.AlertEmail == "" {
 		return
 	}
-	var titles []string
+	// The email says how many events there are; what they are stays on
+	// this device, in Watchtower.
+	n := 0
 	for _, e := range events {
 		if e.Severity == "critical" || e.Severity == "high" {
-			titles = append(titles, e.Title)
+			n++
 		}
 	}
-	if len(titles) == 0 {
+	if n == 0 {
 		return
 	}
-	activityAlert(v, LevelCritical, "UNUSUAL ACTIVITY", strings.Join(titles, "; ")+". Review it in Watchtower.")
+	activityAlert(v, Notice{Kind: NoticeUnusualActivity, Count: n})
 }
 
 // ListActivity returns events newest first and how many are unacknowledged.

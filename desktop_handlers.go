@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -547,6 +548,7 @@ func hVaultDestroy(s *desktopServer, p json.RawMessage) (any, error) {
 	if err := s.requireUnlocked(); err != nil {
 		return nil, err
 	}
+	noticeTo := src.NoticeAddress(s.vault)
 	c := strings.TrimSpace(in.Confirm)
 	if !strings.EqualFold(c, s.vaultName()) && c != "DESTROY" {
 		return nil, rpcErr("invalid", "Type the vault name to confirm.")
@@ -574,7 +576,8 @@ func hVaultDestroy(s *desktopServer, p json.RawMessage) (any, error) {
 	_ = src.KillSession()
 	s.dropKey()
 	src.LogAction("VAULT_DESTROYED", fmt.Sprintf("Vault permanently deleted from the desktop app, %d history snapshots removed", removed))
-	return map[string]any{"ok": true, "historyRemoved": removed}, nil
+	hint := desktopNotifyTo(noticeTo, src.Notice{Kind: src.NoticeVaultDestroyed})
+	return map[string]any{"ok": true, "historyRemoved": removed, "notice": hint}, nil
 }
 
 func hVaultMeta(s *desktopServer, p json.RawMessage) (any, error) {
@@ -595,6 +598,10 @@ func hVaultMeta(s *desktopServer, p json.RawMessage) (any, error) {
 		return nil, err
 	}
 	v := s.vault
+	// Notices about alert settings go to the address from before the
+	// change, so turning alerts off or moving them still reaches the owner.
+	noticeTo := src.NoticeAddress(v)
+	prevAlerts, prevEmail, prevLevel, prevLockout := v.AlertsEnabled, v.AlertEmail, v.SecurityLevel, v.LockoutAfter
 	var changed []string
 	if in.Name != nil {
 		n := strings.TrimSpace(*in.Name)
@@ -658,15 +665,18 @@ func hVaultMeta(s *desktopServer, p json.RawMessage) (any, error) {
 		return nil, err
 	}
 	src.LogAction("SETTINGS_CHANGED", strings.Join(changed, ", "))
-	if in.Alerts != nil {
-		status := "OFF"
-		if v.AlertsEnabled {
-			status = "ON"
-		}
-		src.SendAlert(v, src.LevelSettings, "ALERT SETTINGS", "Global security alerts turned "+status+".")
+	if noticeTo == "" {
+		noticeTo = src.NoticeAddress(v) // the first alert email hears it was set
 	}
-	if in.SecurityLevel != nil {
-		src.SendAlert(v, src.LevelSettings, "SECURITY LEVEL", fmt.Sprintf("Security paranoia level updated to %d.", v.SecurityLevel))
+	hint := ""
+	if v.AlertsEnabled != prevAlerts || !strings.EqualFold(strings.TrimSpace(v.AlertEmail), strings.TrimSpace(prevEmail)) || v.SecurityLevel != prevLevel {
+		hint = desktopNotifyTo(noticeTo, src.Notice{Kind: src.NoticeAlertsChanged, Enabled: src.EnabledPtr(v.AlertsEnabled), Level: v.SecurityLevel})
+	}
+	if v.LockoutAfter != prevLockout {
+		hint = desktopNotifyTo(noticeTo, src.Notice{Kind: src.NoticeLockoutChanged, Count: v.LockoutAfter})
+	}
+	if hint != "" {
+		return s.withSnapshot(map[string]any{"notice": hint}), nil
 	}
 	return s.withSnapshot(nil), nil
 }
@@ -1734,9 +1744,9 @@ func hChangePassword(s *desktopServer, p json.RawMessage) (any, error) {
 		s.password = in.Next
 		_ = src.KillSession()
 		_ = lockPolicyOf(s.vault).startSession(in.Next, false)
-		src.SendAlert(s.vault, src.LevelSettings, "PASSWORD CHANGE", "Master password has been successfully rotated.")
 		src.LogAction("MASTER_PASSWORD_CHANGED", "Changed from the desktop app")
-		return map[string]any{"ok": true}, in.Next, nil
+		hint := s.notify(src.Notice{Kind: src.NoticePasswordChanged})
+		return map[string]any{"ok": true, "notice": hint}, in.Next, nil
 	}()
 	touch := err == nil && s.touchIDConfigured()
 	if err != nil {
@@ -1783,13 +1793,16 @@ func hSecurityProfile(s *desktopServer, p json.RawMessage) (any, error) {
 		return nil, err
 	}
 	src.LogAction("PROFILE_CHANGED", fmt.Sprintf("%s to %s, cipher %s", old, name, displayCipher(params.Cipher)))
-	return s.withSnapshot(nil), nil
+	return s.withSnapshot(map[string]any{"notice": s.notify(src.Notice{Kind: src.NoticeProfileChanged})}), nil
 }
 
 // storeTouchID saves the master password for Touch ID. Every caller has just
 // confirmed the master password, so under the desktop app there is no
 // fingerprint prompt on top; on its own pm keeps the CLI's prompt.
 func storeTouchID(password string) error {
+	if onMobile() {
+		return androidStoreBiometric(password)
+	}
 	if touchIDByApp() {
 		return touchid.Store(password)
 	}
@@ -1843,10 +1856,11 @@ func hSecurityTouchID(s *desktopServer, p json.RawMessage) (any, error) {
 	} else {
 		src.LogAction("TOUCHID_REMOVED", "Removed from the desktop app")
 	}
+	touch := src.Notice{Kind: src.NoticeTouchIDChanged, Enabled: src.EnabledPtr(in.On)}
 	if !s.unlocked() {
-		return map[string]any{"ok": true}, nil
+		return map[string]any{"ok": true, "notice": desktopNotifyTo(src.CurrentNoticeAddress(), touch)}, nil
 	}
-	return s.withSnapshot(nil), nil
+	return s.withSnapshot(map[string]any{"notice": s.notify(touch)}), nil
 }
 
 func hPolicyLoad(s *desktopServer, p json.RawMessage) (any, error) {
@@ -1935,11 +1949,8 @@ func hRecoveryEmailStart(s *desktopServer, p json.RawMessage) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := desktopSendMail(email, code+" - APM Email Verification", "Verify your email for recovery setup", []string{
-		"Use this code to verify ownership of this email for vault recovery setup.",
-		"This code expires in 15 minutes.",
-	}, code, []string{"If you did not request this, ignore this email."}); err != nil {
-		return nil, rpcErr("network", "Could not send the verification email: "+err.Error())
+	if err := src.SendRecoveryCode(context.Background(), email, code, src.MailPurposeRecoverySetup, 15*time.Minute); err != nil {
+		return nil, rpcErr("network", src.MailErrorText(err))
 	}
 	s.mu.Lock()
 	s.emailSetup = &emailSetupState{email: email, codeHash: hash, sent: time.Now()}
@@ -1954,6 +1965,8 @@ func hRecoveryEmailVerify(s *desktopServer, p json.RawMessage) (any, error) {
 	if err := decodeParams(p, &in); err != nil {
 		return nil, err
 	}
+	var prevNotice string
+	var hadRecovery bool
 	s.mu.Lock()
 	res, email, err := func() (map[string]any, string, error) {
 		if err := s.requireWritable(); err != nil {
@@ -1978,6 +1991,7 @@ func hRecoveryEmailVerify(s *desktopServer, p json.RawMessage) (any, error) {
 		}
 		s.emailSetup = nil
 		v := s.vault
+		prevNotice, hadRecovery = src.NoticeAddress(v), strings.TrimSpace(v.RecoveryEmail) != ""
 		v.SetRecoveryEmail(st.email)
 		if v.CurrentProfileParams == nil {
 			prof := src.GetProfile(v.Profile)
@@ -1997,15 +2011,17 @@ func hRecoveryEmailVerify(s *desktopServer, p json.RawMessage) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if merr := desktopSendMail(email, "SECURITY ALERT: APM Vault Recovery Configured", "Recovery access has been configured for your APM vault", []string{
-		"For your security, the recovery key was not sent in this email.",
-		"It was displayed only once in the APM desktop app during setup.",
-		"This is a zero-knowledge system: we cannot recover your vault without your physical recovery key.",
-	}, "", []string{
-		"If you did not initiate this setup, your vault may be compromised.",
-		"Change your master password immediately.",
-	}); merr != nil {
-		res["alertError"] = merr.Error()
+	// The new address gets "recovery is set up"; the one that got notices
+	// before hears about the change too, so recovery can't move quietly.
+	src.NotifyRecoveryReady(email, src.NoticeSourceDesktop)
+	res["notice"] = src.MaskEmailHint(email)
+	if prevNotice != "" && !strings.EqualFold(prevNotice, email) {
+		change := src.RecoveryChangeSetUp
+		if hadRecovery {
+			change = src.RecoveryChangeReplaced
+		}
+		src.NotifySecurityTo(prevNotice, src.Notice{Kind: src.NoticeRecoveryChanged, Source: src.NoticeSourceDesktop, Method: src.RecoveryMethodEmail, Change: change})
+		res["notice"] = src.MaskEmailHint(prevNotice)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -2049,6 +2065,7 @@ func hRecoveryKeyCreate(s *desktopServer, p json.RawMessage) (any, error) {
 		return nil, rpcErr("invalid", "Set up a recovery email first. Recovery with a key also needs the emailed code.")
 	}
 	hadQuorum := s.vault.RecoveryShareThreshold > 0
+	change := recoveryChange(len(s.vault.RecoveryHash) > 0)
 	key, err := s.installRecoveryKey()
 	if err != nil {
 		return nil, err
@@ -2057,7 +2074,8 @@ func hRecoveryKeyCreate(s *desktopServer, p json.RawMessage) (any, error) {
 		return nil, err
 	}
 	src.LogAction("RECOVERY_KEY_CREATED", "New recovery key issued from the desktop app")
-	return s.withSnapshot(map[string]any{"key": key, "quorumCleared": hadQuorum}), nil
+	hint := s.notify(src.Notice{Kind: src.NoticeRecoveryChanged, Method: src.RecoveryMethodKey, Change: change})
+	return s.withSnapshot(map[string]any{"key": key, "quorumCleared": hadQuorum, "notice": hint}), nil
 }
 
 func hRecoveryCodesGenerate(s *desktopServer, p json.RawMessage) (any, error) {
@@ -2076,6 +2094,7 @@ func hRecoveryCodesGenerate(s *desktopServer, p json.RawMessage) (any, error) {
 	if in.Count > 20 {
 		return nil, rpcErr("invalid", "Generate at most 20 codes at a time.")
 	}
+	change := recoveryChange(len(s.vault.RecoveryCodeHashes) > 0)
 	codes, err := src.GenerateOneTimeRecoveryCodes(s.vault, in.Count)
 	if err != nil {
 		return nil, rpcErr("invalid", err.Error())
@@ -2085,7 +2104,8 @@ func hRecoveryCodesGenerate(s *desktopServer, p json.RawMessage) (any, error) {
 		return nil, err
 	}
 	src.LogAction("RECOVERY_CODES_GENERATED", fmt.Sprintf("Generated %d recovery codes", len(codes)))
-	return s.withSnapshot(map[string]any{"codes": codes}), nil
+	hint := s.notify(src.Notice{Kind: src.NoticeRecoveryChanged, Method: src.RecoveryMethodCodes, Change: change})
+	return s.withSnapshot(map[string]any{"codes": codes, "notice": hint}), nil
 }
 
 func hRecoveryPasskeyRegister(s *desktopServer, p json.RawMessage) (any, error) {
@@ -2117,7 +2137,8 @@ func hRecoveryPasskeyRegister(s *desktopServer, p json.RawMessage) (any, error) 
 		return nil, err
 	}
 	src.LogAction("RECOVERY_PASSKEY_REGISTERED", "Registered recovery passkey")
-	return s.withSnapshot(nil), nil
+	hint := s.notify(src.Notice{Kind: src.NoticeRecoveryChanged, Method: src.RecoveryMethodPasskey, Change: change})
+	return s.withSnapshot(map[string]any{"notice": hint}), nil
 }
 
 func hRecoveryPasskeyRemove(s *desktopServer, p json.RawMessage) (any, error) {
@@ -2131,7 +2152,8 @@ func hRecoveryPasskeyRemove(s *desktopServer, p json.RawMessage) (any, error) {
 		return nil, err
 	}
 	src.LogAction("RECOVERY_PASSKEY_DISABLED", "Disabled recovery passkey")
-	return s.withSnapshot(nil), nil
+	hint := s.notify(src.Notice{Kind: src.NoticeRecoveryChanged, Method: src.RecoveryMethodPasskey, Change: src.RecoveryChangeRemoved})
+	return s.withSnapshot(map[string]any{"notice": hint}), nil
 }
 
 func hRecoveryQuorumSetup(s *desktopServer, p json.RawMessage) (any, error) {
@@ -2152,6 +2174,7 @@ func hRecoveryQuorumSetup(s *desktopServer, p json.RawMessage) (any, error) {
 	if in.Shares > 10 {
 		return nil, rpcErr("invalid", "Use at most 10 shares.")
 	}
+	change := recoveryChange(s.vault.RecoveryShareThreshold > 0)
 	shareMap, err := src.SetupRecoveryQuorumWithKey(s.vault, strings.TrimSpace(in.Key), in.Threshold, in.Shares)
 	if err != nil {
 		if strings.Contains(strings.ToLower(err.Error()), "provide the recovery key") {
@@ -2168,7 +2191,8 @@ func hRecoveryQuorumSetup(s *desktopServer, p json.RawMessage) (any, error) {
 		return nil, err
 	}
 	src.LogAction("RECOVERY_QUORUM_CONFIGURED", fmt.Sprintf("Configured %d-of-%d quorum recovery", in.Threshold, in.Shares))
-	return s.withSnapshot(map[string]any{"shares": shares}), nil
+	hint := s.notify(src.Notice{Kind: src.NoticeRecoveryChanged, Method: src.RecoveryMethodTrustees, Change: change})
+	return s.withSnapshot(map[string]any{"shares": shares, "notice": hint}), nil
 }
 
 func hRecoveryReset(s *desktopServer, p json.RawMessage) (any, error) {
@@ -2178,6 +2202,7 @@ func hRecoveryReset(s *desktopServer, p json.RawMessage) (any, error) {
 	// Clearing recovery also turns the opt-in lockout off: nothing could open
 	// the vault after it tripped.
 	lockout := s.vault.LockoutAfter
+	noticeTo := src.NoticeAddress(s.vault)
 	s.vault.ClearRecoveryInfo()
 	d := s.desktop()
 	d.RecoveryKeyCreated = time.Time{}
@@ -2186,12 +2211,12 @@ func hRecoveryReset(s *desktopServer, p json.RawMessage) (any, error) {
 	if err := s.save("Recovery data removed"); err != nil {
 		return nil, err
 	}
-	src.SendAlert(s.vault, src.LevelSettings, "RECOVERY RESET", "Recovery email and associated metadata have been cleared.")
 	src.LogAction("RECOVERY_RESET", "Recovery email and records removed")
 	if lockout > 0 {
 		src.LogAction("SETTINGS_CHANGED", "lockout")
 	}
-	return s.withSnapshot(nil), nil
+	hint := desktopNotifyTo(noticeTo, src.Notice{Kind: src.NoticeRecoveryRemoved})
+	return s.withSnapshot(map[string]any{"notice": hint}), nil
 }
 
 func (r *recoverState) needsSecondFactor() bool {
@@ -2301,16 +2326,8 @@ func hRecoverEmailSend(s *desktopServer, p json.RawMessage) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := desktopSendMail(r.email, code+" - APM Recovery Verification Code", "Verify your email for vault recovery", []string{
-		"We received a recovery attempt for your APM vault.",
-		"Enter this 6-digit code in the APM desktop app.",
-		"This code expires in 15 minutes and is valid only for this recovery flow.",
-	}, code, []string{
-		"Never share this code.",
-		"APM support will never ask for this code.",
-		"If this was not you, ignore this message and rotate your master password.",
-	}); err != nil {
-		return nil, rpcErr("network", "Could not send the recovery email: "+err.Error())
+	if err := src.SendRecoveryCode(context.Background(), r.email, code, src.MailPurposeVaultRecovery, 15*time.Minute); err != nil {
+		return nil, rpcErr("network", src.MailErrorText(err))
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -2484,14 +2501,18 @@ func hRecoverReset(s *desktopServer, p json.RawMessage) (any, error) {
 		if err := s.writeVault(data, true, "Master password reset with recovery"); err != nil {
 			return nil, err
 		}
-		src.SendAlert(v, src.LevelCritical, "RECOVERY SUCCESS", "Vault has been successfully recovered and master password reset.")
+		method := src.RecoveryMethodKey
 		if r.via == "quorum" {
+			method = src.RecoveryMethodTrustees
 			src.LogAction("RECOVERY_QUORUM_SUCCESS", "Vault recovered with quorum shares")
 		} else {
 			src.LogAction("RECOVERY_COMPLETED", "Master password reset with the recovery key")
 		}
 		s.rec = nil
-		return s.finishUnlock(in.Password, v, "recovery", true), nil
+		hint := desktopNotifyTo(src.NoticeAddress(v), src.Notice{Kind: src.NoticeRecoveryUsed, Method: method})
+		res := s.finishUnlock(in.Password, v, "recovery", true)
+		res["notice"] = hint
+		return res, nil
 	}()
 	touch := err == nil && s.touchIDConfigured()
 	s.mu.Unlock()
@@ -2680,7 +2701,8 @@ func hSessionsIssue(s *desktopServer, p json.RawMessage) (any, error) {
 		env += " APM_EPHEMERAL_AGENT=" + eph.BoundAgent
 	}
 	view := map[string]any{"id": eph.ID, "label": eph.Label, "agent": eph.BoundAgent, "scope": eph.Scope, "created": ms(eph.CreatedAt), "expires": ms(eph.ExpiresAt), "bindHost": eph.BoundHostHash != "", "bindPid": eph.BoundPID > 0, "revoked": false}
-	return s.withSnapshot(map[string]any{"id": eph.ID, "session": view, "env": env}), nil
+	hint := s.notify(src.Notice{Kind: src.NoticeSessionIssued})
+	return s.withSnapshot(map[string]any{"id": eph.ID, "session": view, "env": env, "notice": hint}), nil
 }
 
 func hSessionsRevoke(s *desktopServer, p json.RawMessage) (any, error) {
@@ -2700,7 +2722,7 @@ func hSessionsRevoke(s *desktopServer, p json.RawMessage) (any, error) {
 	if !ok {
 		return nil, rpcErr("not_found", "That session no longer exists.")
 	}
-	return s.withSnapshot(nil), nil
+	return s.withSnapshot(map[string]any{"notice": s.notify(src.Notice{Kind: src.NoticeSessionRevoked, Count: 1})}), nil
 }
 
 func hMCPEnabled(s *desktopServer, p json.RawMessage) (any, error) {
@@ -2796,7 +2818,7 @@ func hMCPTokenCreate(s *desktopServer, p json.RawMessage) (any, error) {
 		return nil, err
 	}
 	cfg, _ := json.MarshalIndent(buildMCPConfigForToken(token), "", "  ")
-	return s.withSnapshot(map[string]any{"token": token, "id": mcpTokenID(token), "config": string(cfg)}), nil
+	return s.withSnapshot(map[string]any{"token": token, "id": mcpTokenID(token), "config": string(cfg), "notice": noticeHintNow()}), nil
 }
 
 func hMCPTokenRevoke(s *desktopServer, p json.RawMessage) (any, error) {
@@ -2818,7 +2840,7 @@ func hMCPTokenRevoke(s *desktopServer, p json.RawMessage) (any, error) {
 			if _, err := src.RevokeMCPToken(t.Token); err != nil {
 				return nil, err
 			}
-			return s.withSnapshot(nil), nil
+			return s.withSnapshot(map[string]any{"notice": noticeHintNow()}), nil
 		}
 	}
 	return nil, rpcErr("not_found", "That token no longer exists.")
@@ -2987,7 +3009,11 @@ func hMCPAssistantBypass(s *desktopServer, p json.RawMessage) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return s.mcpTxResult(map[string]any{"ok": true, "assistant": map[string]any{"id": a.ID, "bypass": mcpBypassView(a), "bypassUntil": mcpBypassUntilView(a)}}), nil
+	res := map[string]any{"ok": true, "assistant": map[string]any{"id": a.ID, "bypass": mcpBypassView(a), "bypassUntil": mcpBypassUntilView(a)}}
+	if mode != src.MCPBypassAsk {
+		res["notice"] = noticeHintNow()
+	}
+	return s.mcpTxResult(res), nil
 }
 
 // mcpSentence capitalizes an engine error for the app.
@@ -3020,7 +3046,7 @@ func (s *desktopServer) decideMCPConnect(id string, approve bool, via string) (a
 		// pm mcp serve completed it first.
 		return s.mcpTxResult(map[string]any{"status": src.MCPTxApproved}), nil
 	}
-	return s.mcpTxResult(map[string]any{"status": src.MCPTxCommitted}), nil
+	return s.mcpTxResult(map[string]any{"status": src.MCPTxCommitted, "notice": noticeHintNow()}), nil
 }
 
 func hMCPAssistantRevoke(s *desktopServer, p json.RawMessage) (any, error) {
@@ -3041,7 +3067,7 @@ func hMCPAssistantRevoke(s *desktopServer, p json.RawMessage) (any, error) {
 	} else if !ok {
 		return nil, rpcErr("not_found", "That assistant is no longer allowed.")
 	}
-	return s.withSnapshot(nil), nil
+	return s.withSnapshot(map[string]any{"notice": noticeHintNow()}), nil
 }
 
 func hMCPAssistantPerms(s *desktopServer, p json.RawMessage) (any, error) {
@@ -3197,8 +3223,8 @@ func hDataExport(s *desktopServer, p json.RawMessage) (any, error) {
 	_ = os.Chmod(in.Path, 0600)
 	count := exportedCount(s.vault, format)
 	src.LogAction("DATA_EXPORTED", fmt.Sprintf("File: %s, Type: %s", in.Path, format))
-	src.SendAlert(s.vault, src.LevelAll, "DATA EXPORT", "Vault data exported to "+in.Path)
-	return map[string]any{"ok": true, "count": count}, nil
+	hint := s.notify(src.Notice{Kind: src.NoticeExport, Count: count})
+	return map[string]any{"ok": true, "count": count, "notice": hint}, nil
 }
 
 func hDataImport(s *desktopServer, p json.RawMessage) (any, error) {
@@ -3333,16 +3359,4 @@ func hBridgeRotate(s *desktopServer, p json.RawMessage) (any, error) {
 	}
 	src.LogAction("BRIDGE_TOKEN_ROTATED", "Browser extension pairing token rotated")
 	return s.withSnapshot(map[string]any{"bridge": s.bridge.info()}), nil
-}
-
-func desktopSendMail(to, subject, title string, paragraphs []string, code string, tips []string) error {
-	if dir := strings.TrimSpace(os.Getenv("APM_DESKTOP_MAIL_DIR")); dir != "" {
-		if err := os.MkdirAll(dir, 0700); err != nil {
-			return err
-		}
-		body := "To: " + to + "\nSubject: " + subject + "\nCode: " + code + "\n\n" + title + "\n" + strings.Join(paragraphs, "\n") + "\n"
-		name := fmt.Sprintf("%d.txt", time.Now().UnixNano())
-		return os.WriteFile(filepath.Join(dir, name), []byte(body), 0600)
-	}
-	return sendAPMMail(to, subject, title, paragraphs, code, tips)
 }

@@ -728,17 +728,24 @@ func hBridgePairRespond(s *desktopServer, p json.RawMessage) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	hint := ""
 	if changed {
+		name := client
 		if client == "" {
 			client = "A browser"
 		}
 		if status == "approved" {
 			src.LogAction("BRIDGE_PAIRED", client)
+			if s.vault != nil {
+				hint = s.notify(src.Notice{Kind: src.NoticeExtensionPaired, App: name})
+			} else {
+				hint = desktopNotifyTo(src.CurrentNoticeAddress(), src.Notice{Kind: src.NoticeExtensionPaired, App: name})
+			}
 		} else {
 			src.LogAction("BRIDGE_PAIR_DENIED", client)
 		}
 	}
-	return map[string]any{"ok": true, "status": status}, nil
+	return map[string]any{"ok": true, "status": status, "notice": hint}, nil
 }
 
 func bridgeInfoRoute(b *desktopBridge, c *bridgeCtx) (map[string]any, error) {

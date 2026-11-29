@@ -488,6 +488,7 @@ func waitForExtension() int {
 			return 1
 		}
 		src.LogAction("BRIDGE_PAIRED", client+" (pm extension link)")
+		cliNotifyTo(src.CurrentNoticeAddress(), src.Notice{Kind: src.NoticeExtensionPaired, App: client})
 		if waitLinkTaken(cur.ID, 15*time.Second) {
 			color.Green("Connected %s. The extension now works without the APM app.", client)
 		} else {

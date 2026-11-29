@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"os"
 	"sort"
-	"time"
+	"strings"
 )
 
 func ChangeProfile(vault *Vault, newProfileName string, masterPassword string, vaultPath string) error {
@@ -57,30 +57,36 @@ const (
 	LevelAll      = 3
 )
 
+// SendAlert sends one of the level-gated alerts (see notice.go) for an
+// eventType such as "ENTRY ADDED". details stay on this device: emails carry
+// only the alert kind. Event types without an email are ignored.
 func SendAlert(vault *Vault, requiredLevel int, eventType, details string) {
-	if !vault.AlertsEnabled || vault.AlertEmail == "" {
+	kind, ok := alertEventKinds[eventType]
+	if !ok {
 		return
 	}
+	SendAlertNotice(vault, requiredLevel, Notice{Kind: kind})
+}
 
-	vLevel := vault.SecurityLevel
-	if vLevel < 1 {
-		vLevel = 1
-	}
+// alertEventKinds maps SendAlert event types to email kinds.
+var alertEventKinds = map[string]string{
+	"ENTRY ADDED":      NoticeEntryAdded,
+	"ENTRY MODIFIED":   NoticeEntryChanged,
+	"ENTRY DELETED":    NoticeEntryDeleted,
+	"FAILED UNLOCK":    NoticeFailedUnlock,
+	"UNUSUAL ACTIVITY": NoticeUnusualActivity,
+}
 
-	if vLevel < requiredLevel {
+// SendAlertNotice emails n to the alert email when alerts are on and the
+// vault's alert level is at least requiredLevel.
+func SendAlertNotice(vault *Vault, requiredLevel int, n Notice) {
+	if vault == nil || !vault.AlertsEnabled || strings.TrimSpace(vault.AlertEmail) == "" {
 		return
 	}
-
-	maskedEmail := maskEmail(vault.AlertEmail)
-
-	msg := fmt.Sprintf("[%s] ALERT (Level %d - %s): %s - Sent to %s\n", time.Now().Format(time.RFC3339), requiredLevel, eventType, details, maskedEmail)
-
-	f, err := os.OpenFile("email.log", os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
-	if err == nil {
-		defer f.Close()
-		_, _ = f.WriteString(msg)
+	if max(vault.SecurityLevel, 1) < requiredLevel {
+		return
 	}
-
+	NotifySecurityTo(vault.AlertEmail, n)
 }
 
 func maskEmail(email string) string {

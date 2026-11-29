@@ -346,10 +346,11 @@ func hTransferExport(s *desktopServer, p json.RawMessage) (any, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	src.LogAction("DATA_EXPORTED", fmt.Sprintf("File: %s, Format: %s, Items: %d, Passkeys: %d, Encrypted: %t", path, ex.ID, sum.Items, sum.Passkeys, sum.Encrypted))
+	hint := ""
 	if s.vault != nil {
-		src.SendAlert(s.vault, src.LevelAll, "DATA EXPORT", fmt.Sprintf("%d items exported to %s (%s)", sum.Items, path, ex.Label))
+		hint = s.notify(src.Notice{Kind: src.NoticeExport, Count: sum.Items})
 	}
-	return map[string]any{"ok": true, "summary": sum, "path": path, "bytes": len(data)}, nil
+	return map[string]any{"ok": true, "summary": sum, "path": path, "bytes": len(data), "notice": hint}, nil
 }
 
 func sortedKeys(m map[string]int) []string {

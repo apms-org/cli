@@ -728,10 +728,10 @@ func newAuthLockoutCmd() *cobra.Command {
 			src.LogAction("SETTINGS_CHANGED", fmt.Sprintf("lockout after %d", n))
 			if n > 0 {
 				color.Green("The vault now needs recovery after %d wrong passwords in a row.", n)
-				src.SendAlert(v, src.LevelSettings, "LOCKOUT", fmt.Sprintf("The vault now needs recovery after %d wrong passwords.", n))
 			} else {
 				color.Yellow("Lockout off. Wrong passwords only add a wait before the next try.")
 			}
+			cliNotify(v, src.Notice{Kind: src.NoticeLockoutChanged, Count: n})
 		},
 	}
 }

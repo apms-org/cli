@@ -2,13 +2,13 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"html"
 	"image"
 	_ "image/gif"
 	_ "image/jpeg"
@@ -32,7 +32,6 @@ import (
 
 	"github.com/fatih/color"
 	"github.com/spf13/cobra"
-	"gopkg.in/gomail.v2"
 
 	"unicode"
 )
@@ -742,7 +741,7 @@ func main() {
 			bindPID, _ := cmd.Flags().GetBool("bind-pid")
 			bindHost, _ := cmd.Flags().GetBool("bind-host")
 
-			masterPassword, _, _, err := src_unlockVault()
+			masterPassword, vault, _, err := src_unlockVault()
 			if err != nil {
 				fmt.Println(err)
 				return
@@ -776,6 +775,7 @@ func main() {
 			if eph.BoundAgent != "" {
 				fmt.Printf("  set APM_EPHEMERAL_AGENT=%s\n", eph.BoundAgent)
 			}
+			cliNotify(vault, src.Notice{Kind: src.NoticeSessionIssued})
 		},
 	}
 	sessionIssueCmd.Flags().Duration("ttl", 15*time.Minute, "Lifetime for the ephemeral session (e.g. 10m, 1h)")
@@ -821,6 +821,7 @@ func main() {
 				return
 			}
 			color.Green("Ephemeral session revoked: %s", args[0])
+			cliNotifyTo(src.CurrentNoticeAddress(), src.Notice{Kind: src.NoticeSessionRevoked, Count: 1})
 		},
 	}
 
@@ -1171,6 +1172,10 @@ func main() {
 				return
 			}
 			if src.VaultExists(vaultPath) {
+				// The vault stays locked, so only the alert email in its
+				// header can hear about this.
+				header, _ := os.ReadFile(vaultPath)
+				noticeTo := src.HeaderNoticeAddress(header)
 				f, _ := os.OpenFile(vaultPath, os.O_WRONLY, 0)
 				info, _ := f.Stat()
 				data := make([]byte, info.Size())
@@ -1180,6 +1185,7 @@ func main() {
 				os.Remove(vaultPath)
 				color.Green("Vault nuked.")
 				src.LogAction("VAULT_DESTROYED", "Vault permanently deleted")
+				cliNotifyTo(noticeTo, src.Notice{Kind: src.NoticeVaultDestroyed})
 			}
 			src.KillSession()
 		},
@@ -1620,6 +1626,7 @@ func main() {
 			} else {
 				color.Green("Profile switched to %s.", target)
 				src.LogAction("PROFILE_CHANGED", fmt.Sprintf("Profile: %s", target))
+				cliNotify(vault, src.Notice{Kind: src.NoticeProfileChanged})
 			}
 		},
 	}
@@ -1759,6 +1766,7 @@ func main() {
 
 			color.Green("Custom profile '%s' applied.", chosenName)
 			src.LogAction("PROFILE_EDITED", fmt.Sprintf("Profile: %s, Mem=%dMB, Time=%d, Threads=%d", chosenName, memMB, t, par))
+			cliNotify(vault, src.Notice{Kind: src.NoticeProfileChanged})
 		},
 	}
 
@@ -2165,6 +2173,8 @@ func main() {
 
 	rootCmd.PersistentFlags().StringVarP(&vaultPath, "vault", "v", vaultPath, "Vault file path")
 	rootCmd.Execute()
+	// Security emails go out in the background; give them a moment.
+	src.WaitNotices(15 * time.Second)
 }
 
 // Version is the single source of truth for the engine version. It is a var so
@@ -2471,114 +2481,6 @@ func saveVaultState(vault *src.Vault, masterPassword string) error {
 		return err
 	}
 	return src.SaveVault(vaultPath, data)
-}
-
-var k_m = []byte("AaravMalooAPMSecureCloudSync2025!")
-
-func d(b []byte) string {
-	res := make([]byte, len(b))
-	for i, v := range b {
-		val := byte(v - 13)
-		val = (val >> 3) | (val << 5)
-		res[i] = val ^ byte(i) ^ k_m[i%len(k_m)]
-	}
-	return string(res)
-}
-
-func apmSMTPConfig() (string, int, string, string) {
-	host := d([]byte{158, 117, 45, 157, 239, 134, 93, 93, 125, 93, 56, 206, 126, 166})
-	port := 587
-	user := d([]byte{14, 21, 29, 37, 45, 54, 61, 69, 77, 85, 232, 120, 21, 214, 61, 117, 109, 133, 215, 166, 197, 197})
-	passEmail := d([]byte{78, 157, 85, 141, 159, 70, 93, 69, 149, 63, 38, 134, 142, 206, 103, 237, 197, 101, 61})
-	return host, port, user, passEmail
-}
-
-func setAPMEmailBody(msg *gomail.Message, title string, paragraphs []string, code string, tips []string) {
-	var textBuilder strings.Builder
-	textBuilder.WriteString("APM Security Notification\n\n")
-	textBuilder.WriteString(strings.TrimSpace(title))
-	textBuilder.WriteString("\n\n")
-	for _, p := range paragraphs {
-		p = strings.TrimSpace(p)
-		if p == "" {
-			continue
-		}
-		textBuilder.WriteString(p)
-		textBuilder.WriteString("\n\n")
-	}
-	if code != "" {
-		textBuilder.WriteString("Verification code: ")
-		textBuilder.WriteString(code)
-		textBuilder.WriteString("\n\n")
-	}
-	if len(tips) > 0 {
-		textBuilder.WriteString("Security tips:\n")
-		for _, t := range tips {
-			t = strings.TrimSpace(t)
-			if t == "" {
-				continue
-			}
-			textBuilder.WriteString("- ")
-			textBuilder.WriteString(t)
-			textBuilder.WriteString("\n")
-		}
-	}
-	msg.SetBody("text/plain", strings.TrimSpace(textBuilder.String())+"\n")
-
-	var htmlBuilder strings.Builder
-	htmlBuilder.WriteString(`<!doctype html>
-<html>
-<body style="margin:0;padding:28px;background:linear-gradient(160deg,#f8fafc 0%,#edf2f7 100%);font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Arial,sans-serif;color:#111827;">
-  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:680px;margin:0 auto;">
-    <tr>
-      <td style="padding:0 0 14px;">
-        <div style="display:inline-block;background:#0f172a;color:#ffffff;font-size:12px;letter-spacing:0.08em;padding:6px 10px;border-radius:999px;">APM SECURITY</div>
-      </td>
-    </tr>
-    <tr>
-      <td style="background:#ffffff;border:1px solid #e5e7eb;border-radius:14px;padding:34px;box-shadow:0 16px 45px rgba(2,6,23,0.07);">
-        <div style="font-size:30px;font-weight:800;letter-spacing:0.06em;margin-bottom:18px;">APM</div>
-        <h1 style="font-size:29px;line-height:1.3;margin:0 0 20px;">`)
-	htmlBuilder.WriteString(html.EscapeString(strings.TrimSpace(title)))
-	htmlBuilder.WriteString(`</h1>`)
-	for _, p := range paragraphs {
-		p = strings.TrimSpace(p)
-		if p == "" {
-			continue
-		}
-		htmlBuilder.WriteString(`<p style="font-size:18px;line-height:1.65;margin:0 0 14px;">`)
-		htmlBuilder.WriteString(html.EscapeString(p))
-		htmlBuilder.WriteString(`</p>`)
-	}
-	if code != "" {
-		htmlBuilder.WriteString(`<div style="margin:20px 0 16px;"><span style="display:inline-block;padding:18px 24px;border-radius:12px;background:#f3f4f6;color:#111827;font-size:46px;font-weight:800;letter-spacing:0.28em;">`)
-		htmlBuilder.WriteString(html.EscapeString(code))
-		htmlBuilder.WriteString(`</span></div>`)
-	}
-	if len(tips) > 0 {
-		htmlBuilder.WriteString(`<div style="margin-top:18px;padding:16px 18px;background:#f8fafc;border:1px solid #e5e7eb;border-radius:10px;"><div style="font-size:14px;font-weight:700;color:#334155;letter-spacing:0.04em;margin-bottom:8px;">SECURITY TIPS</div><ul style="padding-left:20px;margin:0;">`)
-		for _, t := range tips {
-			t = strings.TrimSpace(t)
-			if t == "" {
-				continue
-			}
-			htmlBuilder.WriteString(`<li style="font-size:14px;line-height:1.55;color:#475569;margin:0 0 6px;">`)
-			htmlBuilder.WriteString(html.EscapeString(t))
-			htmlBuilder.WriteString(`</li>`)
-		}
-		htmlBuilder.WriteString(`</ul></div>`)
-	}
-	htmlBuilder.WriteString(`</td>
-    </tr>
-    <tr>
-      <td style="padding:14px 2px 0;color:#64748b;font-size:12px;line-height:1.6;">
-        This is an automated security message from APM.
-      </td>
-    </tr>
-  </table>
-</body>
-</html>`)
-	msg.AddAlternative("text/html", htmlBuilder.String())
 }
 
 func copyToClipboardWithExpiry(text string) {
@@ -4093,6 +3995,7 @@ var authPasskeyRegisterCmd = &cobra.Command{
 			color.Red("Passkey registration failed: %v", err)
 			return
 		}
+		passkeyChange := recoveryChange(vault.RecoveryPasskeyEnabled)
 		vault.RecoveryPasskeyEnabled = true
 		vault.RecoveryPasskeyUserID = userID
 		vault.RecoveryPasskeyCred = credJSON
@@ -4108,6 +4011,7 @@ var authPasskeyRegisterCmd = &cobra.Command{
 		}
 		src.LogAction("RECOVERY_PASSKEY_REGISTERED", "Registered recovery passkey")
 		color.Green("Recovery passkey registered successfully.")
+		cliNotify(vault, src.Notice{Kind: src.NoticeRecoveryChanged, Method: src.RecoveryMethodPasskey, Change: passkeyChange})
 	},
 }
 
@@ -4165,6 +4069,7 @@ var authPasskeyDisableCmd = &cobra.Command{
 		}
 		src.LogAction("RECOVERY_PASSKEY_DISABLED", "Disabled recovery passkey")
 		color.Green("Recovery passkey disabled.")
+		cliNotify(vault, src.Notice{Kind: src.NoticeRecoveryChanged, Method: src.RecoveryMethodPasskey, Change: src.RecoveryChangeRemoved})
 	},
 }
 
@@ -4187,6 +4092,7 @@ var authCodesGenerateCmd = &cobra.Command{
 			color.Red("Vault is READ-ONLY. Cannot generate recovery codes.")
 			return
 		}
+		codesChange := recoveryChange(len(vault.RecoveryCodeHashes) > 0)
 		codes, err := src.GenerateOneTimeRecoveryCodes(vault, count)
 		if err != nil {
 			color.Red("Failed to generate recovery codes: %v", err)
@@ -4206,6 +4112,7 @@ var authCodesGenerateCmd = &cobra.Command{
 			fmt.Printf("%2d. %s\n", i+1, c)
 		}
 		src.LogAction("RECOVERY_CODES_GENERATED", fmt.Sprintf("Generated %d recovery codes", len(codes)))
+		cliNotify(vault, src.Notice{Kind: src.NoticeRecoveryChanged, Method: src.RecoveryMethodCodes, Change: codesChange})
 	},
 }
 
@@ -4239,7 +4146,7 @@ var authTouchIDSetupCmd = &cobra.Command{
 	Long: `Prompts for your master password once, then stores it in the
 macOS login keychain. Future unlocks can use Touch ID instead.`,
 	Run: func(cmd *cobra.Command, args []string) {
-		pass, _, readonly, err := src_unlockVault()
+		pass, vault, readonly, err := src_unlockVault()
 		if err != nil {
 			color.Red("Error: %v\n", err)
 			return
@@ -4260,6 +4167,8 @@ macOS login keychain. Future unlocks can use Touch ID instead.`,
 		}
 
 		color.Green("Touch ID configured successfully. You can now use 'pm unlock' with Touch ID.\n")
+		src.LogAction("TOUCHID_ENABLED", "Configured with pm auth touchid setup")
+		cliNotify(vault, src.Notice{Kind: src.NoticeTouchIDChanged, Enabled: src.EnabledPtr(true)})
 	},
 }
 
@@ -4285,6 +4194,8 @@ var authTouchIDRemoveCmd = &cobra.Command{
 			return
 		}
 		color.Green("Touch ID configuration removed.\n")
+		src.LogAction("TOUCHID_REMOVED", "Removed with pm auth touchid remove")
+		cliNotifyTo(src.CurrentNoticeAddress(), src.Notice{Kind: src.NoticeTouchIDChanged, Enabled: src.EnabledPtr(false)})
 	},
 }
 
@@ -4356,31 +4267,8 @@ var authRecoverCmd = &cobra.Command{
 		startTime := time.Now()
 		expiryDuration := 15 * time.Minute
 
-		host, port, user, passEmail := apmSMTPConfig()
-
-		m := gomail.NewMessage()
-		m.SetHeader("From", user)
-		m.SetHeader("To", email)
-		m.SetHeader("Subject", fmt.Sprintf("%s - APM Recovery Verification Code", verificationCode))
-		setAPMEmailBody(
-			m,
-			"Verify your email for vault recovery",
-			[]string{
-				"We received a recovery attempt for your APM vault.",
-				"Enter this 6-digit code in your terminal.",
-				"This code expires in 15 minutes and is valid only for this recovery flow.",
-			},
-			verificationCode,
-			[]string{
-				"Never share this code.",
-				"APM support will never ask for this code.",
-				"If this was not you, ignore this message and rotate your master password.",
-			},
-		)
-
-		dialer := gomail.NewDialer(host, port, user, passEmail)
-		if err := dialer.DialAndSend(m); err != nil {
-			color.Red("Failed to send recovery verification email: %v", err)
+		if err := src.SendRecoveryCode(context.Background(), email, verificationCode, src.MailPurposeVaultRecovery, expiryDuration); err != nil {
+			color.Red(src.MailErrorText(err))
 			return
 		}
 
@@ -4511,9 +4399,10 @@ var authRecoverCmd = &cobra.Command{
 		if err := src.SaveVault(vaultPath, newData); err != nil {
 			color.Red("Error saving vault: %v\n", err)
 		} else {
-			src.SendAlert(vault, src.LevelCritical, "RECOVERY SUCCESS", "Vault has been successfully recovered and master password reset.")
+			src.LogAction("RECOVERY_COMPLETED", "Master password reset with the recovery key")
 			color.Green("Vault recovered and Master Password updated successfully!\n")
 			syncTouchIDCredential(newPass)
+			cliNotify(vault, src.Notice{Kind: src.NoticeRecoveryUsed, Method: src.RecoveryMethodKey})
 		}
 	},
 }
@@ -4521,7 +4410,16 @@ var authRecoverCmd = &cobra.Command{
 var authEmailCmd = &cobra.Command{
 	Use:   "email [address]",
 	Short: "Register recovery email",
-	Args:  cobra.ExactArgs(1),
+	Long: `Register a recovery email and create a recovery key.
+
+pm emails a 6-digit code to the address to confirm it. After that, the
+address gets security emails (master password, recovery and other security
+changes) unless the vault has an APM account or an alert email.
+
+APM's emails are sent by the APM server (APM_SYNC_URL, by default
+https://apm.aaravmaloo.dpdns.org). This is the only network use without an
+APM account, and it happens only once you set an alert or recovery email.`,
+	Args: cobra.ExactArgs(1),
 	Run: func(cmd *cobra.Command, args []string) {
 		email := strings.ToLower(strings.TrimSpace(args[0]))
 		pass, vault, _, err := src_unlockVault()
@@ -4530,8 +4428,6 @@ var authEmailCmd = &cobra.Command{
 			return
 		}
 		exitIfVaultNewer(vault)
-
-		host, port, user, passEmail := apmSMTPConfig()
 
 		codeBytes := make([]byte, 6)
 		if _, err := rand.Read(codeBytes); err != nil {
@@ -4546,26 +4442,8 @@ var authEmailCmd = &cobra.Command{
 		verificationStart := time.Now()
 		verificationTTL := 15 * time.Minute
 
-		verificationMsg := gomail.NewMessage()
-		verificationMsg.SetHeader("From", user)
-		verificationMsg.SetHeader("To", email)
-		verificationMsg.SetHeader("Subject", fmt.Sprintf("%s - APM Email Verification", verificationCode))
-		setAPMEmailBody(
-			verificationMsg,
-			"Verify your email for recovery setup",
-			[]string{
-				"Use this code to verify ownership of this email for vault recovery setup.",
-				"This code expires in 15 minutes.",
-			},
-			verificationCode,
-			[]string{
-				"If you did not request this, ignore this email.",
-			},
-		)
-
-		dialer := gomail.NewDialer(host, port, user, passEmail)
-		if err := dialer.DialAndSend(verificationMsg); err != nil {
-			color.Red("Error sending verification email: %v", err)
+		if err := src.SendRecoveryCode(context.Background(), email, verificationCode, src.MailPurposeRecoverySetup, verificationTTL); err != nil {
+			color.Red(src.MailErrorText(err))
 			return
 		}
 		color.HiCyan("Verification code sent to %s.", email)
@@ -4592,6 +4470,8 @@ var authEmailCmd = &cobra.Command{
 		}
 		codeHash = [32]byte{}
 
+		prevNotice := src.NoticeAddress(vault)
+		hadRecovery := strings.TrimSpace(vault.RecoveryEmail) != ""
 		vault.SetRecoveryEmail(email)
 		if vault.CurrentProfileParams == nil {
 			p := src.GetProfile(vault.Profile)
@@ -4605,44 +4485,35 @@ var authEmailCmd = &cobra.Command{
 			return
 		}
 
-		m := gomail.NewMessage()
-		m.SetHeader("From", user)
-		m.SetHeader("To", email)
-		m.SetHeader("Subject", "SECURITY ALERT: APM Vault Recovery Configured")
-		setAPMEmailBody(
-			m,
-			"Recovery access has been configured for your APM vault",
-			[]string{
-				"For your security, the recovery key was not sent in this email.",
-				"It was displayed only once in your terminal during setup.",
-				"This is a zero-knowledge system: we cannot recover your vault without your physical recovery key.",
-			},
-			"",
-			[]string{
-				"If you did not initiate this setup, your vault may be compromised.",
-				"Change your master password immediately.",
-			},
-		)
-
-		err = dialer.DialAndSend(m)
-		if err != nil {
-			color.Red("Error sending alert email: %v", err)
-			return
-		}
-
-		color.HiGreen("Recovery registered successfully!")
-		color.HiCyan("Registration alert sent to %s", email)
-		color.HiYellow("\nYOUR RECOVERY KEY (STAY SECURE):")
-		color.HiMagenta("  %s", key)
-		color.White("\nIMPORTANT: Store this key in a physically secure location.")
-		color.White("It will NEVER be shown again and is NOT stored in plain text.")
-
 		data, err := src.EncryptVault(vault, pass)
 		if err == nil {
 			err = src.SaveVault(vaultPath, data)
 		}
 		if err != nil {
 			cliSaveError(err)
+			return
+		}
+		src.LogAction("RECOVERY_EMAIL_SET", src.MaskEmailHint(email))
+
+		color.HiGreen("Recovery registered successfully!")
+		color.HiYellow("\nYOUR RECOVERY KEY (STAY SECURE):")
+		color.HiMagenta("  %s", key)
+		color.White("\nIMPORTANT: Store this key in a physically secure location.")
+		color.White("It will NEVER be shown again and is NOT stored in plain text.")
+		fmt.Println()
+
+		// The new address gets "recovery is set up"; the address that got
+		// notices before this change hears about it too, so recovery can't be
+		// moved to another inbox quietly.
+		src.NotifyRecoveryReady(email, src.NoticeSourceCLI)
+		change := src.RecoveryChangeSetUp
+		if hadRecovery {
+			change = src.RecoveryChangeReplaced
+		}
+		if prevNotice != "" && !strings.EqualFold(prevNotice, email) {
+			cliNotifyTo(prevNotice, src.Notice{Kind: src.NoticeRecoveryChanged, Method: src.RecoveryMethodEmail, Change: change})
+		} else {
+			printNoticeLine(src.MaskEmailHint(email))
 		}
 	},
 }
@@ -4650,7 +4521,19 @@ var authEmailCmd = &cobra.Command{
 var authAlertsCmd = &cobra.Command{
 	Use:   "alerts",
 	Short: "Toggle security alerts",
-	Long:  "Enable or disable global security alerts for vault changes.",
+	Long: `Enable or disable security alerts for the alert email.
+
+While alerts are on, failed unlocks, lockouts, unusual activity and, at
+level 3, item changes are emailed to the alert email ('pm auth level' sets
+the level). Emails about the master password, recovery, encryption and
+lockout settings, exports, assistants, browser pairing, sessions and Touch
+ID are always sent, whatever the level: to the APM account email when the
+vault is signed in, otherwise the alert email (while alerts are on),
+otherwise the recovery email. With none of these, nothing is sent.
+
+APM's emails are sent by the APM server (APM_SYNC_URL, by default
+https://apm.aaravmaloo.dpdns.org). This is the only network use without an
+APM account, and it happens only once you set an alert or recovery email.`,
 	Run: func(cmd *cobra.Command, args []string) {
 		enable, _ := cmd.Flags().GetBool("enable")
 		disable, _ := cmd.Flags().GetBool("disable")
@@ -4662,6 +4545,8 @@ var authAlertsCmd = &cobra.Command{
 		}
 		exitIfVaultNewer(vault)
 
+		noticeTo := src.NoticeAddress(vault)
+		wasOn := vault.AlertsEnabled
 		if enable {
 			vault.AlertsEnabled = true
 			color.Green("Security alerts enabled.")
@@ -4681,12 +4566,12 @@ var authAlertsCmd = &cobra.Command{
 		if err == nil {
 			if err := src.SaveVault(vaultPath, data); err != nil {
 				color.Red("Error saving vault: %v", err)
-			} else {
-				status := "OFF"
-				if vault.AlertsEnabled {
-					status = "ON"
+			} else if vault.AlertsEnabled != wasOn {
+				src.LogAction("SETTINGS_CHANGED", "alerts")
+				if noticeTo == "" {
+					noticeTo = src.NoticeAddress(vault)
 				}
-				src.SendAlert(vault, src.LevelSettings, "ALERT SETTINGS", fmt.Sprintf("Global security alerts turned %s.", status))
+				cliNotifyTo(noticeTo, src.Notice{Kind: src.NoticeAlertsChanged, Enabled: src.EnabledPtr(vault.AlertsEnabled), Level: vault.SecurityLevel})
 			}
 		}
 	},
@@ -4716,6 +4601,7 @@ var authLevelCmd = &cobra.Command{
 			return
 		}
 
+		prevLevel := vault.SecurityLevel
 		vault.SecurityLevel = level
 		color.HiGreen("Security level updated to %d.", level)
 
@@ -4723,8 +4609,9 @@ var authLevelCmd = &cobra.Command{
 		if err == nil {
 			if err := src.SaveVault(vaultPath, data); err != nil {
 				color.Red("Error saving vault: %v", err)
-			} else {
-				src.SendAlert(vault, src.LevelSettings, "SECURITY LEVEL", fmt.Sprintf("Security paranoia level updated to %d.", vault.SecurityLevel))
+			} else if level != prevLevel {
+				src.LogAction("SETTINGS_CHANGED", "security level")
+				cliNotify(vault, src.Notice{Kind: src.NoticeAlertsChanged, Enabled: src.EnabledPtr(vault.AlertsEnabled), Level: level})
 			}
 		}
 	},
@@ -4742,6 +4629,7 @@ var authResetCmd = &cobra.Command{
 		exitIfVaultNewer(vault)
 
 		lockout := vault.LockoutAfter
+		noticeTo := src.NoticeAddress(vault)
 		vault.ClearRecoveryInfo()
 		data, err := src.EncryptVault(vault, pass)
 		if err == nil {
@@ -4750,12 +4638,13 @@ var authResetCmd = &cobra.Command{
 		if err != nil {
 			cliSaveError(err)
 		} else {
-			src.SendAlert(vault, src.LevelSettings, "RECOVERY RESET", "Recovery email and associated metadata have been cleared.")
+			src.LogAction("RECOVERY_RESET", "Recovery email and records removed")
 			color.Green("Recovery email and records removed successfully.\n")
 			if lockout > 0 {
 				src.LogAction("SETTINGS_CHANGED", "lockout after 0")
 				color.Yellow("Lockout off: without recovery, nothing could open the vault after %d wrong passwords. Wrong passwords only add a wait before the next try.", lockout)
 			}
+			cliNotifyTo(noticeTo, src.Notice{Kind: src.NoticeRecoveryRemoved})
 		}
 	},
 }
@@ -4795,11 +4684,12 @@ var authChangeCmd = &cobra.Command{
 		if err := src.SaveVault(vaultPath, data); err != nil {
 			color.Red("Error saving vault: %v\n", err)
 		} else {
-			src.SendAlert(vault, src.LevelSettings, "PASSWORD CHANGE", "Master password has been successfully rotated.")
+			src.LogAction("MASTER_PASSWORD_CHANGED", "Changed with pm auth change")
 			color.Green("Master password changed successfully.\n")
 			// Keep the Touch ID / Keychain credential in sync exactly once, at
 			// this explicit rotation event, so routine unlocks stay read-only.
 			syncTouchIDCredential(newPass)
+			cliNotify(vault, src.Notice{Kind: src.NoticePasswordChanged})
 		}
 	},
 }
@@ -4827,6 +4717,7 @@ var authQuorumSetupCmd = &cobra.Command{
 			return
 		}
 
+		quorumChange := recoveryChange(vault.RecoveryShareThreshold > 0)
 		shareMap, err := src.SetupRecoveryQuorumWithKey(vault, recoveryKey, threshold, shares)
 		if err != nil && recoveryKey == "" && strings.Contains(strings.ToLower(err.Error()), "provide the recovery key explicitly") {
 			inputKey, rErr := promptPassword("Recovery key required for this vault. Enter recovery key: ")
@@ -4857,6 +4748,7 @@ var authQuorumSetupCmd = &cobra.Command{
 			fmt.Printf("Share %d: %s\n", i, shareMap[i])
 		}
 		src.LogAction("RECOVERY_QUORUM_CONFIGURED", fmt.Sprintf("Configured %d-of-%d quorum recovery", threshold, shares))
+		cliNotify(vault, src.Notice{Kind: src.NoticeRecoveryChanged, Method: src.RecoveryMethodTrustees, Change: quorumChange})
 	},
 }
 
@@ -4945,6 +4837,7 @@ var authQuorumRecoverCmd = &cobra.Command{
 		syncTouchIDCredential(newPass)
 		src.LogAction("RECOVERY_QUORUM_SUCCESS", "Vault recovered with quorum shares")
 		color.Green("Vault recovered successfully with trustee quorum.")
+		cliNotify(vault, src.Notice{Kind: src.NoticeRecoveryUsed, Method: src.RecoveryMethodTrustees})
 	},
 }
 

@@ -1629,6 +1629,7 @@ func (s *desktopServer) snapshot() map[string]any {
 			"securityLevel": level,
 			"alerts":        v.AlertsEnabled,
 			"alertEmail":    v.AlertEmail,
+			"noticeEmail":   src.NoticeAddressHint(v),
 			"anomaly":       v.AnomalyDetectionEnabled,
 			"breachCheck":   src.BreachEnabled(v),
 			"lockoutAfter":  v.LockoutAfter,

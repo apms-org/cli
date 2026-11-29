@@ -27,8 +27,8 @@ func isolate(t *testing.T) (dir string, clock *time.Time) {
 	prevGuard, prevWatch, prevAlert, prevActAlert := guardNow, watchNow, guardAlert, activityAlert
 	guardNow = func() time.Time { return *clock }
 	watchNow = func() time.Time { return *clock }
-	guardAlert = func(*Vault, int, string, string) {}
-	activityAlert = func(*Vault, int, string, string) {}
+	guardAlert = func(*Vault, Notice) {}
+	activityAlert = func(*Vault, Notice) {}
 	prevDevice := currentDeviceFunc
 	currentDeviceFunc = func() Device { return Device{ID: "dev-a", Label: "Laptop (alice)"} }
 	t.Cleanup(func() {
@@ -131,7 +131,7 @@ func TestUnlockGuardMigratesPlainCounter(t *testing.T) {
 func TestUnlockGuardAlertsOncePerBurst(t *testing.T) {
 	_, clock := isolate(t)
 	sent := 0
-	guardAlert = func(v *Vault, level int, kind, details string) { sent++ }
+	guardAlert = func(v *Vault, n Notice) { sent++ }
 	v := &Vault{Profile: "standard", AlertsEnabled: true, AlertEmail: "me@example.com"}
 	data, err := EncryptVault(v, "ValidPass123!")
 	if err != nil {

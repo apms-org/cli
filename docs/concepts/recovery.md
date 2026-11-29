@@ -6,7 +6,7 @@ The current `pm` implementation supports recovery as a set of separate mechanism
 
 ### Recovery email
 
-`pm auth email <address>` verifies an email address through SMTP and then stores recovery state in the vault.
+`pm auth email <address>` verifies an email address with an emailed code and then stores recovery state in the vault.
 
 What happens in the current flow:
 
@@ -60,7 +60,13 @@ The current code exposes:
 - `pm auth alerts --enable`
 - `pm auth alerts --disable`
 
-Alert level controls gate which alert events are written. Recovery-related email verification uses SMTP during setup and recovery, but general alert delivery in the current implementation is logged locally rather than sent as email.
+The alert level only gates the noisier alerts: item added, changed or deleted are emailed at level 3. Failed unlocks, lockouts and unusual activity are emailed to the alert email while alerts are on.
+
+Emails about sensitive actions are always sent, whatever the level: master password changes, recovery being used, set up, replaced or removed, encryption and lockout settings, exports, deleting the vault, Touch ID, AI assistants being allowed, revoked or given more access, browser pairing, and sessions. They go to the APM account email when the vault is signed in, otherwise to the alert email (while alerts are on), otherwise to the recovery email. With none of these, nothing is sent. After such an action, pm prints "APM will email a•••@example.com about this."
+
+### How emails are sent
+
+pm holds no mail credentials. It asks the APM server (`APM_SYNC_URL`, by default `https://apm.aaravmaloo.dpdns.org`) to send one of a fixed set of emails, passing only typed fields such as a code, a count or the kind of change. Item names, file paths and other vault contents never leave the device. This is the only network use without an APM account, and it happens only once you set an alert or recovery email.
 
 ## What `pm auth recover` actually does
 

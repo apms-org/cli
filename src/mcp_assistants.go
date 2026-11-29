@@ -314,6 +314,7 @@ func RevokeMCPAssistant(query string) (MCPAssistant, bool, error) {
 	}
 	if found {
 		LogAction("MCP_ASSISTANT_REVOKED", fmt.Sprintf("Revoked assistant '%s'", out.Name))
+		NotifySecurityNow(Notice{Kind: NoticeAssistantRevoked, App: out.Name})
 	}
 	return out, found, nil
 }
@@ -326,11 +327,13 @@ func SetMCPAssistantPerms(id string, perms []string) (MCPAssistant, error) {
 		return MCPAssistant{}, err
 	}
 	var out MCPAssistant
+	widened := false
 	err = updateMCPAssistantStore(func(store *mcpAssistantStore) error {
 		a, ok := store.Assistants[strings.TrimSpace(id)]
 		if !ok {
 			return ErrMCPAssistantNotFound
 		}
+		widened = permsWidened(a.Perms, perms)
 		a.Perms = perms
 		store.Assistants[a.ID] = a
 		out = a
@@ -340,7 +343,24 @@ func SetMCPAssistantPerms(id string, perms []string) (MCPAssistant, error) {
 		return MCPAssistant{}, err
 	}
 	LogAction("MCP_ASSISTANT_PERMS_CHANGED", fmt.Sprintf("Assistant '%s' may use: %s", out.Name, strings.Join(perms, ", ")))
+	if widened {
+		NotifySecurityNow(Notice{Kind: NoticeAssistantWidened, App: out.Name})
+	}
 	return out, nil
+}
+
+// permsWidened reports whether next allows anything prev didn't.
+func permsWidened(prev, next []string) bool {
+	had := map[string]bool{}
+	for _, p := range prev {
+		had[p] = true
+	}
+	for _, p := range next {
+		if !had[p] {
+			return true
+		}
+	}
+	return false
 }
 
 // findMCPAssistantByQuery matches a grant by id or (case-insensitive) name.
@@ -401,6 +421,10 @@ func SetMCPAssistantBypass(query, mode string) (MCPAssistant, error) {
 		return MCPAssistant{}, err
 	}
 	LogAction("MCP_ASSISTANT_BYPASS", fmt.Sprintf("Assistant '%s': %s", out.Name, MCPBypassDescription(out, time.Now())))
+	// Approving changes automatically is more access.
+	if mode != MCPBypassAsk {
+		NotifySecurityNow(Notice{Kind: NoticeAssistantWidened, App: out.Name})
+	}
 	return out, nil
 }
 
@@ -478,5 +502,6 @@ func CompleteMCPConnect(id, who string) (MCPAssistant, bool, error) {
 		return a, true, err
 	}
 	LogAction("MCP_ASSISTANT_ALLOWED", fmt.Sprintf("Allowed assistant '%s' (%s)", a.Name, a.ClientID))
+	NotifySecurityNow(Notice{Kind: NoticeAssistantAllowed, App: a.Name})
 	return a, true, nil
 }

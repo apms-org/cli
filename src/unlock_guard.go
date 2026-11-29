@@ -36,8 +36,8 @@ const alertQuietPeriod = 15 * time.Minute
 // guardNow is the clock used by the guard. Tests replace it.
 var guardNow = time.Now
 
-// guardAlert sends the failed-unlock email. Tests replace it.
-var guardAlert = SendAlert
+// guardAlert sends the failed-unlock and lockout emails. Tests replace it.
+var guardAlert = func(v *Vault, n Notice) { SendAlertNotice(v, LevelCritical, n) }
 
 type UnlockFailure struct {
 	At     time.Time `json:"at"`
@@ -331,14 +331,26 @@ func RecordUnlockFailure(source string, vaultData []byte) error {
 	st.NextAllowed = now.Add(wait)
 	_ = saveUnlockGuard(st)
 
-	if quiet && vaultData != nil {
+	// The vault is locked, so the only address readable is the alert email
+	// in the vault header.
+	var alertVault *Vault
+	if vaultData != nil {
 		if rec, ok := ParseVaultHeaderRecovery(vaultData); ok && rec.AlertsEnabled && rec.AlertEmail != "" {
-			guardAlert(&Vault{AlertEmail: rec.AlertEmail, AlertsEnabled: true, SecurityLevel: rec.SecurityLevel}, LevelCritical, "FAILED UNLOCK",
-				fmt.Sprintf("A wrong master password was entered (%s). Further failed attempts in the next %d minutes will not send another email.", source, int(alertQuietPeriod/time.Minute)))
+			alertVault = &Vault{AlertEmail: rec.AlertEmail, AlertsEnabled: true, SecurityLevel: rec.SecurityLevel}
 		}
 	}
+	after := ReadVaultLockoutAfter(vaultData)
+	lockedNow := after > 0 && st.Failures == after
+	// One email per burst: later failures within the quiet period stay
+	// silent, unless this failure locked the vault.
+	if alertVault != nil && quiet && !lockedNow {
+		guardAlert(alertVault, Notice{Kind: NoticeFailedUnlock, Count: st.Failures, Source: noticeSource(source)})
+	}
+	if alertVault != nil && lockedNow {
+		guardAlert(alertVault, Notice{Kind: NoticeLockout, Count: after})
+	}
 
-	if after := ReadVaultLockoutAfter(vaultData); after > 0 && st.Failures >= after {
+	if after > 0 && st.Failures >= after {
 		return &ErrRecoveryRequired{Failures: st.Failures, After: after}
 	}
 	return &ErrWrongPassword{Failures: st.Failures, Wait: wait}
@@ -419,4 +431,13 @@ func LockoutRecoveryReady(v *Vault) bool {
 	}
 	quorum := v.RecoveryShareThreshold >= 2 && len(v.RecoveryShareHashes) > 0
 	return v.RecoveryEmail != "" || quorum
+}
+
+// noticeSource maps an unlock source to an email source ("" if unknown).
+func noticeSource(source string) string {
+	switch source {
+	case UnlockSourceCLI, UnlockSourceDesktop, UnlockSourceMCP, UnlockSourceExtension:
+		return source
+	}
+	return ""
 }

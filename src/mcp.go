@@ -235,6 +235,7 @@ func GenerateMCPToken(name string, permissions []string, expiryMinutes int) (str
 	}
 
 	LogAction("MCP_TOKEN_CREATED", fmt.Sprintf("Created token '%s'", name))
+	NotifySecurityNow(Notice{Kind: NoticeAssistantAllowed, App: name})
 	return token, nil
 }
 
@@ -248,6 +249,7 @@ func RevokeMCPToken(query string) (bool, error) {
 		delete(config.Tokens, query)
 		SaveMCPConfig(config)
 		LogAction("MCP_TOKEN_REVOKED", "Revoked token by ID")
+		NotifySecurityNow(Notice{Kind: NoticeAssistantRevoked})
 		return true, nil
 	}
 
@@ -256,6 +258,7 @@ func RevokeMCPToken(query string) (bool, error) {
 			delete(config.Tokens, t)
 			SaveMCPConfig(config)
 			LogAction("MCP_TOKEN_REVOKED", fmt.Sprintf("Revoked token '%s'", query))
+			NotifySecurityNow(Notice{Kind: NoticeAssistantRevoked, App: data.Name})
 			return true, nil
 		}
 	}

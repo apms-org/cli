@@ -811,7 +811,7 @@ func runExport(cmd *cobra.Command) {
 	}
 	_ = os.Chmod(output, 0600)
 	src.LogAction("DATA_EXPORTED", fmt.Sprintf("File: %s, Format: %s, Items: %d, Passkeys: %d, Encrypted: %t", output, ex.ID, sum.Items, sum.Passkeys, password != ""))
-	src.SendAlert(vault, src.LevelAll, "DATA EXPORT", fmt.Sprintf("%d items exported to %s (%s)", sum.Items, output, ex.Label))
+	defer cliNotify(vault, src.Notice{Kind: src.NoticeExport, Count: sum.Items})
 	if asJSON {
 		sum.Encrypted = password != ""
 		out, _ := json.MarshalIndent(map[string]any{"summary": sum, "output": output, "bytes": len(data)}, "", "  ")

@@ -245,7 +245,7 @@ func TestActivityRiskySettings(t *testing.T) {
 	logs := []AuditEntry{}
 	withAudit(t, &logs)
 	sent := []string{}
-	activityAlert = func(v *Vault, level int, kind, details string) { sent = append(sent, details) }
+	activityAlert = func(v *Vault, n Notice) { sent = append(sent, fmt.Sprintf("%s:%d", n.Kind, n.Count)) }
 	v := &Vault{Profile: "hardened", AlertsEnabled: true, AlertEmail: "a@example.com", AnomalyDetectionEnabled: true, ActivePolicy: Policy{Name: "corp"}}
 	off := false
 	ScanActivity(v, &off)
@@ -279,7 +279,7 @@ func TestActivityRiskySettings(t *testing.T) {
 	v.RecoveryCodeHashes = nil
 	*clock = clock.Add(time.Minute)
 	ScanActivity(v, &on)
-	if len(sent) != 1 || !strings.Contains(sent[0], "Account recovery changed") {
+	if len(sent) != 1 || sent[0] != NoticeUnusualActivity+":1" {
 		t.Fatalf("one batched email for high events: %v", sent)
 	}
 }
