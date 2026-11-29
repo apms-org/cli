@@ -239,6 +239,8 @@ func (s *desktopServer) finishUnlock(password string, v *src.Vault, via string, 
 	if failed != nil {
 		since = failed
 	}
+	// APM Sync starts in the background; without an account it stays idle.
+	s.startSync()
 	return map[string]any{"ok": true, "snapshot": s.snapshot(), "failedSince": since}
 }
 
@@ -1716,6 +1718,11 @@ func hChangePassword(s *desktopServer, p json.RawMessage) (any, error) {
 		}
 		if err := src.ValidateMasterPassword(in.Next); err != nil {
 			return nil, "", rpcErr("invalid", err.Error())
+		}
+		// With an APM Sync account, the account moves to the new password
+		// first (Neon Auth password, then the re-wrapped account key).
+		if err := s.changeSyncPassword(in.Next); err != nil {
+			return nil, "", err
 		}
 		data, err := src.UpdateMasterPassword(s.vault, in.Current, in.Next)
 		if err != nil {

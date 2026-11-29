@@ -77,14 +77,15 @@ func TestOlderVaultSavesAndIsStamped(t *testing.T) {
 	if err != nil {
 		t.Fatalf("an older vault must save: %v", err)
 	}
-	if v.FormatRevision != VaultFormatRevision {
-		t.Fatalf("save should stamp revision %d, got %d", VaultFormatRevision, v.FormatRevision)
+	// Without an APM Sync account the vault keeps the pre-sync revision.
+	if v.FormatRevision != vaultRevisionWithoutSync {
+		t.Fatalf("save should stamp revision %d, got %d", vaultRevisionWithoutSync, v.FormatRevision)
 	}
 	out, err := DecryptVault(data, formatTestPassword, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out.FormatRevision != VaultFormatRevision || out.IsNewerFormat() {
+	if out.FormatRevision != vaultRevisionWithoutSync || out.IsNewerFormat() {
 		t.Fatalf("stamped revision not stored in the payload: %d", out.FormatRevision)
 	}
 	if !out.NeedsRepair || out.Entries[0].TOTP != testTOTP {
@@ -92,5 +93,29 @@ func TestOlderVaultSavesAndIsStamped(t *testing.T) {
 	}
 	if _, err := EncryptVault(out, formatTestPassword); err != nil {
 		t.Fatalf("a current vault must save again: %v", err)
+	}
+}
+
+func TestSyncVaultIsStampedWithSyncRevision(t *testing.T) {
+	v := linkedTOTPVault(t)
+	v.Sync = &SyncState{DeviceID: NewItemID(), Email: "a@example.com", SessionToken: "t"}
+	data, err := EncryptVault(v, formatTestPassword)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v.FormatRevision != VaultFormatRevision {
+		t.Fatalf("a vault with a sync account should be stamped %d, got %d", VaultFormatRevision, v.FormatRevision)
+	}
+	out, err := DecryptVault(data, formatTestPassword, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// An engine that only knows revision 2 opens it read-only.
+	if out.FormatRevision <= vaultRevisionWithoutSync {
+		t.Fatalf("older engines must see a newer vault, got %d", out.FormatRevision)
+	}
+	out.Sync = nil
+	if _, err := EncryptVault(out, formatTestPassword); err != nil || out.FormatRevision != vaultRevisionWithoutSync {
+		t.Fatalf("signing out should drop back to revision %d, got %d (%v)", vaultRevisionWithoutSync, out.FormatRevision, err)
 	}
 }

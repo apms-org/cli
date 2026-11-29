@@ -189,6 +189,11 @@ func structFields(t reflect.Type) []fieldInfo {
 		if name == "-" {
 			continue
 		}
+		// Sync identity is not an item field: nothing edits it through a
+		// field map, so every edit keeps the item's ID.
+		if name == "id" || name == "updatedAt" {
+			continue
+		}
 		if name == "" {
 			name = f.Name
 		}
@@ -244,13 +249,28 @@ func (v *Vault) FindItem(id string) (VaultItemRef, bool) {
 	return VaultItemRef{}, false
 }
 
+// findRefAt is the ref ItemRefs gives the item at index, worked out without
+// hashing every item: duplicates of a base id only occur within one type.
 func (v *Vault) findRefAt(spec ItemTypeSpec, index int) (VaultItemRef, bool) {
-	for _, r := range v.ItemRefs() {
-		if r.Spec.ID == spec.ID && r.Index == index {
-			return r, true
+	s := v.itemSlice(spec)
+	if index < 0 || index >= s.Len() {
+		return VaultItemRef{}, false
+	}
+	elem := s.Index(index)
+	title := elemString(elem, spec.TitleField)
+	space := elemString(elem, "Space")
+	n := 0
+	for i := 0; i <= index; i++ {
+		e := s.Index(i)
+		if elemString(e, spec.TitleField) == title && elemString(e, "Space") == space {
+			n++
 		}
 	}
-	return VaultItemRef{}, false
+	id := ItemID(spec.ID, space, title)
+	if n > 1 {
+		id += "-" + strconv.Itoa(n)
+	}
+	return VaultItemRef{Spec: spec, Index: index, ID: id, Title: title, Space: space}, true
 }
 
 func (v *Vault) telemetryIdentifier(spec ItemTypeSpec, elem reflect.Value) string {

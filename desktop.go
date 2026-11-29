@@ -154,6 +154,8 @@ type desktopServer struct {
 	sink          func(event string, data any)
 	icons         *iconService
 	transfers     map[string]*pendingTransfer
+	syncer        *src.Syncer
+	syncRun       syncRunState
 	// passkeyCancel stops the recovery passkey ceremony in progress.
 	passkeyCancel context.CancelFunc
 }
@@ -200,6 +202,7 @@ func newDesktopServer(out io.Writer) *desktopServer {
 		s.frames = newFrameQueue(out)
 	}
 	s.bridge = newDesktopBridge(s)
+	s.syncer = newDesktopSyncer(s)
 	s.icons = newIconService(iconCacheDir(), nil, func(hosts []string) {
 		s.emit("icons.updated", map[string]any{"hosts": hosts})
 	})
@@ -426,6 +429,9 @@ func (s *desktopServer) desktop() *src.DesktopState {
 }
 
 func (s *desktopServer) dropKey() {
+	if s.syncer != nil {
+		s.syncer.Stop()
+	}
 	s.vault = nil
 	s.password = ""
 	s.readonlyUntil = time.Time{}
@@ -436,6 +442,11 @@ func (s *desktopServer) dropKey() {
 func (s *desktopServer) writeVault(data []byte, recordCommit bool, note string) error {
 	if len(data) == 0 {
 		return errors.New("refusing to write an empty vault")
+	}
+	// During account.signInNew the vault is only in memory (see
+	// desktop_sync.go); nothing but its own final write may touch disk.
+	if s.syncRun.signInNew != nil && !s.syncRun.finishing {
+		return rpcErr("busy", "Signing in to APM Sync. Try again when it finishes.")
 	}
 	hash := sha256Hex(data)
 	s.lastWriteHash = hash
@@ -458,7 +469,11 @@ func (s *desktopServer) save(note string) error {
 	if err != nil {
 		return err
 	}
-	return s.writeVault(data, true, note)
+	if err := s.writeVault(data, true, note); err != nil {
+		return err
+	}
+	s.syncKick()
+	return nil
 }
 
 func (s *desktopServer) saveQuiet() error {
@@ -466,7 +481,11 @@ func (s *desktopServer) saveQuiet() error {
 	if err != nil {
 		return err
 	}
-	return s.writeVault(data, false, "")
+	if err := s.writeVault(data, false, ""); err != nil {
+		return err
+	}
+	s.syncKick()
+	return nil
 }
 
 func (s *desktopServer) withSnapshot(result map[string]any) map[string]any {

@@ -31,7 +31,25 @@ const CurrentVersion = 4
 //
 // 2: Watchtower state (dismissals, score history, activity, known devices,
 // breach cache) and the lockout setting.
-const VaultFormatRevision = 2
+// 3: APM Sync: item ids and updatedAt, tombstones, the device-local sync
+// block. A vault is only stamped 3 while it has a sync block: without an
+// account, an older pm dropping the ids is harmless (they are assigned again
+// on the next open), so such vaults stay at 2 and older pm keeps editing them.
+// With an account, dropping ids, tombstones or the sync block would break
+// sync, so older pm opens the vault read-only.
+const VaultFormatRevision = 3
+
+// vaultRevisionWithoutSync is the revision stamped on a vault with no APM
+// Sync account.
+const vaultRevisionWithoutSync = 2
+
+// neededFormatRevision is the revision this vault's data needs.
+func (v *Vault) neededFormatRevision() int {
+	if v.Sync != nil {
+		return VaultFormatRevision
+	}
+	return vaultRevisionWithoutSync
+}
 
 // ErrVaultNewer is returned when saving a vault last written by a newer engine.
 // That vault may hold data this engine does not know, and saving would drop it.
@@ -109,6 +127,10 @@ type Entry struct {
 	Notes    string        `json:"notes,omitempty"`
 	TOTP     string        `json:"totp,omitempty"`
 	Fields   []CustomField `json:"fields,omitempty"`
+
+	// ID and UpdatedAt identify the item for APM Sync. See item_identity.go.
+	ID        string `json:"id,omitempty"`
+	UpdatedAt string `json:"updatedAt,omitempty"`
 }
 
 // CustomField is a free-form label/value pair on a login, such as a PIN or a
@@ -123,6 +145,10 @@ type TOTPEntry struct {
 	Account string `json:"account"`
 	Secret  string `json:"secret"`
 	Space   string `json:"space,omitempty"`
+
+	// ID and UpdatedAt identify the item for APM Sync. See item_identity.go.
+	ID        string `json:"id,omitempty"`
+	UpdatedAt string `json:"updatedAt,omitempty"`
 }
 
 type TokenEntry struct {
@@ -130,12 +156,20 @@ type TokenEntry struct {
 	Token string `json:"token"`
 	Type  string `json:"type"`
 	Space string `json:"space,omitempty"`
+
+	// ID and UpdatedAt identify the item for APM Sync. See item_identity.go.
+	ID        string `json:"id,omitempty"`
+	UpdatedAt string `json:"updatedAt,omitempty"`
 }
 
 type SecureNoteEntry struct {
 	Name    string `json:"name"`
 	Content string `json:"content"`
 	Space   string `json:"space,omitempty"`
+
+	// ID and UpdatedAt identify the item for APM Sync. See item_identity.go.
+	ID        string `json:"id,omitempty"`
+	UpdatedAt string `json:"updatedAt,omitempty"`
 }
 
 type APIKeyEntry struct {
@@ -143,12 +177,20 @@ type APIKeyEntry struct {
 	Service string `json:"service"`
 	Key     string `json:"key"`
 	Space   string `json:"space,omitempty"`
+
+	// ID and UpdatedAt identify the item for APM Sync. See item_identity.go.
+	ID        string `json:"id,omitempty"`
+	UpdatedAt string `json:"updatedAt,omitempty"`
 }
 
 type SSHKeyEntry struct {
 	Name       string `json:"name"`
 	PrivateKey string `json:"private_key"`
 	Space      string `json:"space,omitempty"`
+
+	// ID and UpdatedAt identify the item for APM Sync. See item_identity.go.
+	ID        string `json:"id,omitempty"`
+	UpdatedAt string `json:"updatedAt,omitempty"`
 }
 
 type WiFiEntry struct {
@@ -157,6 +199,10 @@ type WiFiEntry struct {
 	SecurityType string `json:"security_type"`
 	RouterIP     string `json:"router_ip"`
 	Space        string `json:"space,omitempty"`
+
+	// ID and UpdatedAt identify the item for APM Sync. See item_identity.go.
+	ID        string `json:"id,omitempty"`
+	UpdatedAt string `json:"updatedAt,omitempty"`
 }
 
 type GovIDEntry struct {
@@ -165,6 +211,10 @@ type GovIDEntry struct {
 	Name     string `json:"name"`
 	Expiry   string `json:"expiry"`
 	Space    string `json:"space,omitempty"`
+
+	// ID and UpdatedAt identify the item for APM Sync. See item_identity.go.
+	ID        string `json:"id,omitempty"`
+	UpdatedAt string `json:"updatedAt,omitempty"`
 }
 
 type MedicalRecordEntry struct {
@@ -173,6 +223,10 @@ type MedicalRecordEntry struct {
 	Prescriptions string `json:"prescriptions"`
 	Allergies     string `json:"allergies"`
 	Space         string `json:"space,omitempty"`
+
+	// ID and UpdatedAt identify the item for APM Sync. See item_identity.go.
+	ID        string `json:"id,omitempty"`
+	UpdatedAt string `json:"updatedAt,omitempty"`
 }
 
 type TravelEntry struct {
@@ -181,6 +235,10 @@ type TravelEntry struct {
 	BookingCode    string `json:"booking_code"`
 	LoyaltyProgram string `json:"loyalty_program"`
 	Space          string `json:"Space,omitempty"`
+
+	// ID and UpdatedAt identify the item for APM Sync. See item_identity.go.
+	ID        string `json:"id,omitempty"`
+	UpdatedAt string `json:"updatedAt,omitempty"`
 }
 
 type ContactEntry struct {
@@ -190,6 +248,10 @@ type ContactEntry struct {
 	Address   string `json:"address"`
 	Emergency bool   `json:"emergency"`
 	Space     string `json:"space,omitempty"`
+
+	// ID and UpdatedAt identify the item for APM Sync. See item_identity.go.
+	ID        string `json:"id,omitempty"`
+	UpdatedAt string `json:"updatedAt,omitempty"`
 }
 
 type CloudCredentialEntry struct {
@@ -201,6 +263,10 @@ type CloudCredentialEntry struct {
 	Role       string `json:"role"`
 	Expiration string `json:"expiration"`
 	Space      string `json:"space,omitempty"`
+
+	// ID and UpdatedAt identify the item for APM Sync. See item_identity.go.
+	ID        string `json:"id,omitempty"`
+	UpdatedAt string `json:"updatedAt,omitempty"`
 }
 
 type K8sSecretEntry struct {
@@ -209,6 +275,10 @@ type K8sSecretEntry struct {
 	K8sNamespace string `json:"namespace"`
 	Expiration   string `json:"expiration"`
 	Space        string `json:"space,omitempty"`
+
+	// ID and UpdatedAt identify the item for APM Sync. See item_identity.go.
+	ID        string `json:"id,omitempty"`
+	UpdatedAt string `json:"updatedAt,omitempty"`
 }
 
 type DockerRegistryEntry struct {
@@ -217,6 +287,10 @@ type DockerRegistryEntry struct {
 	Username    string `json:"username"`
 	Token       string `json:"token"`
 	Space       string `json:"Space,omitempty"`
+
+	// ID and UpdatedAt identify the item for APM Sync. See item_identity.go.
+	ID        string `json:"id,omitempty"`
+	UpdatedAt string `json:"updatedAt,omitempty"`
 }
 
 type SSHConfigEntry struct {
@@ -228,6 +302,10 @@ type SSHConfigEntry struct {
 	PrivateKey  string `json:"private_key"`
 	Fingerprint string `json:"fingerprint"`
 	Space       string `json:"Space,omitempty"`
+
+	// ID and UpdatedAt identify the item for APM Sync. See item_identity.go.
+	ID        string `json:"id,omitempty"`
+	UpdatedAt string `json:"updatedAt,omitempty"`
 }
 
 type CICDSecretEntry struct {
@@ -235,6 +313,10 @@ type CICDSecretEntry struct {
 	Webhook string `json:"webhook"`
 	EnvVars string `json:"env_vars"`
 	Space   string `json:"space,omitempty"`
+
+	// ID and UpdatedAt identify the item for APM Sync. See item_identity.go.
+	ID        string `json:"id,omitempty"`
+	UpdatedAt string `json:"updatedAt,omitempty"`
 }
 
 type SoftwareLicenseEntry struct {
@@ -243,6 +325,10 @@ type SoftwareLicenseEntry struct {
 	ActivationInfo string `json:"activation_info"`
 	Expiration     string `json:"expiration"`
 	Space          string `json:"Space,omitempty"`
+
+	// ID and UpdatedAt identify the item for APM Sync. See item_identity.go.
+	ID        string `json:"id,omitempty"`
+	UpdatedAt string `json:"updatedAt,omitempty"`
 }
 
 type LegalContractEntry struct {
@@ -251,6 +337,10 @@ type LegalContractEntry struct {
 	PartiesInvolved string `json:"parties_involved"`
 	SignedDate      string `json:"signed_date"`
 	Space           string `json:"space,omitempty"`
+
+	// ID and UpdatedAt identify the item for APM Sync. See item_identity.go.
+	ID        string `json:"id,omitempty"`
+	UpdatedAt string `json:"updatedAt,omitempty"`
 }
 
 type RecoveryCodeEntry struct {
@@ -258,6 +348,10 @@ type RecoveryCodeEntry struct {
 	Codes   []string `json:"codes"`
 	Used    []string `json:"used,omitempty"`
 	Space   string   `json:"space,omitempty"`
+
+	// ID and UpdatedAt identify the item for APM Sync. See item_identity.go.
+	ID        string `json:"id,omitempty"`
+	UpdatedAt string `json:"updatedAt,omitempty"`
 }
 
 type HistoryEntry struct {
@@ -277,6 +371,10 @@ type CertificateEntry struct {
 	Issuer     string    `json:"issuer"`
 	Expiry     time.Time `json:"expiry"`
 	Space      string    `json:"space,omitempty"`
+
+	// ID and UpdatedAt identify the item for APM Sync. See item_identity.go.
+	ID        string `json:"id,omitempty"`
+	UpdatedAt string `json:"updatedAt,omitempty"`
 }
 
 type BankingEntry struct {
@@ -287,6 +385,10 @@ type BankingEntry struct {
 	Expiry   string `json:"expiry,omitempty"`
 	Redacted bool   `json:"redacted,omitempty"`
 	Space    string `json:"space,omitempty"`
+
+	// ID and UpdatedAt identify the item for APM Sync. See item_identity.go.
+	ID        string `json:"id,omitempty"`
+	UpdatedAt string `json:"updatedAt,omitempty"`
 }
 
 type DocumentEntry struct {
@@ -297,6 +399,10 @@ type DocumentEntry struct {
 	Tags     []string `json:"tags,omitempty"`
 	Expiry   string   `json:"expiry,omitempty"`
 	Space    string   `json:"space,omitempty"`
+
+	// ID and UpdatedAt identify the item for APM Sync. See item_identity.go.
+	ID        string `json:"id,omitempty"`
+	UpdatedAt string `json:"updatedAt,omitempty"`
 }
 
 type RecoveryData struct {
@@ -330,6 +436,10 @@ type AudioEntry struct {
 	FileName string `json:"file_name"`
 	Content  []byte `json:"content"`
 	Space    string `json:"space,omitempty"`
+
+	// ID and UpdatedAt identify the item for APM Sync. See item_identity.go.
+	ID        string `json:"id,omitempty"`
+	UpdatedAt string `json:"updatedAt,omitempty"`
 }
 
 type VideoEntry struct {
@@ -337,6 +447,10 @@ type VideoEntry struct {
 	FileName string `json:"file_name"`
 	Content  []byte `json:"content"`
 	Space    string `json:"space,omitempty"`
+
+	// ID and UpdatedAt identify the item for APM Sync. See item_identity.go.
+	ID        string `json:"id,omitempty"`
+	UpdatedAt string `json:"updatedAt,omitempty"`
 }
 
 type PhotoEntry struct {
@@ -344,6 +458,10 @@ type PhotoEntry struct {
 	FileName string `json:"file_name"`
 	Content  []byte `json:"content"`
 	Space    string `json:"space,omitempty"`
+
+	// ID and UpdatedAt identify the item for APM Sync. See item_identity.go.
+	ID        string `json:"id,omitempty"`
+	UpdatedAt string `json:"updatedAt,omitempty"`
 }
 
 type Vault struct {
@@ -413,6 +531,18 @@ type Vault struct {
 	LockoutAfter           int                        `json:"lockout_after,omitempty"`
 	Watchtower             *WatchtowerState           `json:"watchtower,omitempty"`
 
+	// Tombstones remember deleted items so APM Sync can pass the delete on.
+	Tombstones []Tombstone `json:"tombstones,omitempty"`
+	// SpacesUpdatedAt is when the space list last changed, for APM Sync.
+	SpacesUpdatedAt string `json:"spaces_updated_at,omitempty"`
+	// Sync is this device's APM Sync account and state. It stays on the
+	// device: it is never part of a sync record.
+	Sync *SyncState `json:"sync,omitempty"`
+
+	// identity is the item hashes as of the last load or save, used to stamp
+	// updatedAt and find deletes. See item_identity.go.
+	identity *identityBaseline
+
 	// readOnly marks a vault opened through a read-only session. Saves made
 	// through the MCP server refuse it.
 	readOnly bool
@@ -439,7 +569,9 @@ func EncryptVault(vault *Vault, masterPassword string) ([]byte, error) {
 	if vault.IsNewerFormat() {
 		return nil, ErrVaultNewer
 	}
-	vault.FormatRevision = VaultFormatRevision
+	vault.stampItemIdentity(time.Now())
+	vault.FormatRevision = vault.neededFormatRevision()
+	rememberNoticeAddress(vault)
 	return encryptVaultPayload(vault, masterPassword)
 }
 
@@ -599,6 +731,9 @@ func DecryptVault(data []byte, masterPassword string, costMultiplier int) (*Vaul
 	// here, so it must not be repaired either.
 	if err == nil && !v.IsNewerFormat() && v.MergeLinkedTOTP() > 0 {
 		v.NeedsRepair = true
+	}
+	if err == nil {
+		v.prepareLoadedVault()
 	}
 	return v, err
 }
@@ -825,6 +960,7 @@ func decryptNewVault(data []byte, masterPassword string, costMultiplier int) (*V
 		vault.SecurityLevel = rec.SecurityLevel
 		vault.AlertEmail = rec.AlertEmail
 	}
+	rememberNoticeAddress(&vault)
 	return &vault, nil
 }
 
@@ -924,6 +1060,7 @@ func DecryptVaultWithDEK(data []byte, dek []byte) (*Vault, error) {
 		vault.SecurityLevel = rec.SecurityLevel
 	}
 	vault.CurrentProfileParams = &profile
+	vault.prepareLoadedVault()
 	return &vault, nil
 }
 

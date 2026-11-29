@@ -76,6 +76,7 @@ func main() {
 		// --vault is parsed by now, so the unlock guard follows the vault in use.
 		PersistentPreRun: func(cmd *cobra.Command, args []string) {
 			src.SetStateVaultPath(vaultPath)
+			installSyncHook(cmd)
 		},
 	}
 	// `pm --version` prints the bare version so scripts can parse it.
@@ -2159,6 +2160,7 @@ func main() {
 	rootCmd.AddCommand(mcpCmd)
 	rootCmd.AddCommand(newDesktopCmd())
 	rootCmd.AddCommand(newExtensionCmd(), newAutolockCmd(), newWatchtowerCmd())
+	rootCmd.AddCommand(newAccountCmd(), newSyncCmd())
 	totpCmd.AddCommand(newTOTPLinkCmd(), newTOTPUnlinkCmd())
 
 	rootCmd.PersistentFlags().StringVarP(&vaultPath, "vault", "v", vaultPath, "Vault file path")
@@ -4775,6 +4777,12 @@ var authChangeCmd = &cobra.Command{
 
 		if newPass != confPass {
 			color.Red("Passwords do not match.\n")
+			return
+		}
+
+		// With an APM Sync account, the account moves to the new password first.
+		if err := changeCLISyncPassword(vault, oldPass, newPass); err != nil {
+			color.Red("%v\n", err)
 			return
 		}
 
