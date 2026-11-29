@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -153,6 +154,8 @@ type desktopServer struct {
 	sink          func(event string, data any)
 	icons         *iconService
 	transfers     map[string]*pendingTransfer
+	// passkeyCancel stops the recovery passkey ceremony in progress.
+	passkeyCancel context.CancelFunc
 }
 
 func newDesktopCmd() *cobra.Command {

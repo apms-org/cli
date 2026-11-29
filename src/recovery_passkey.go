@@ -1,13 +1,13 @@
 package apm
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
-	"os/exec"
-	"runtime"
 	"sync"
 	"time"
 
@@ -38,15 +38,25 @@ func newRecoveryWebAuthn(origin string) (*wa.WebAuthn, error) {
 	})
 }
 
+// ErrPasskeyCancelled is returned when a passkey ceremony is cancelled
+// before the browser finished it.
+var ErrPasskeyCancelled = errors.New("passkey setup was cancelled")
+
 // RunRecoveryPasskeyRegistration performs a WebAuthn registration ceremony for vault recovery.
 func RunRecoveryPasskeyRegistration() ([]byte, []byte, error) {
+	return RunRecoveryPasskeyRegistrationContext(context.Background())
+}
+
+// RunRecoveryPasskeyRegistrationContext is RunRecoveryPasskeyRegistration
+// that stops (closing the local page and its listener) when ctx ends.
+func RunRecoveryPasskeyRegistrationContext(ctx context.Context) ([]byte, []byte, error) {
 	userID := make([]byte, 32)
 	if _, err := rand.Read(userID); err != nil {
 		return nil, nil, err
 	}
 	user := recoveryPasskeyUser{id: userID, name: "apm-recovery", displayName: "APM Recovery"}
 
-	cred, err := runGenericPasskeyCeremony(user, true, newRecoveryWebAuthn)
+	cred, err := runGenericPasskeyCeremony(ctx, user, true, newRecoveryWebAuthn)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -58,22 +68,28 @@ func RunRecoveryPasskeyRegistration() ([]byte, []byte, error) {
 }
 
 // verifyRecoveryPasskey verifies the user's recovery passkey via a WebAuthn assertion.
-func verifyRecoveryPasskey(userID []byte, credJSON []byte) error {
+func verifyRecoveryPasskey(ctx context.Context, userID []byte, credJSON []byte) error {
 	var cred wa.Credential
 	if err := json.Unmarshal(credJSON, &cred); err != nil {
 		return fmt.Errorf("invalid stored passkey credential: %w", err)
 	}
 	user := recoveryPasskeyUser{id: userID, name: "apm-recovery", displayName: "APM Recovery", creds: []wa.Credential{cred}}
-	_, err := runGenericPasskeyCeremony(user, false, newRecoveryWebAuthn)
+	_, err := runGenericPasskeyCeremony(ctx, user, false, newRecoveryWebAuthn)
 	return err
 }
 
 // VerifyRecoveryPasskeyFromHeader checks the recovery passkey using vault header metadata.
 func VerifyRecoveryPasskeyFromHeader(info RecoveryData) error {
+	return VerifyRecoveryPasskeyFromHeaderContext(context.Background(), info)
+}
+
+// VerifyRecoveryPasskeyFromHeaderContext is VerifyRecoveryPasskeyFromHeader
+// that stops when ctx ends.
+func VerifyRecoveryPasskeyFromHeaderContext(ctx context.Context, info RecoveryData) error {
 	if !info.RecoveryPasskeyEnabled || len(info.RecoveryPasskeyUserID) == 0 || len(info.RecoveryPasskeyCred) == 0 {
 		return fmt.Errorf("recovery passkey not configured")
 	}
-	return verifyRecoveryPasskey(info.RecoveryPasskeyUserID, info.RecoveryPasskeyCred)
+	return verifyRecoveryPasskey(ctx, info.RecoveryPasskeyUserID, info.RecoveryPasskeyCred)
 }
 
 // webauthnUser is the minimal interface we need for the ceremony (webauthn.User is already satisfied by passkeyUser and recoveryPasskeyUser).
@@ -90,7 +106,7 @@ type webAuthnFactory func(origin string) (*wa.WebAuthn, error)
 // runGenericPasskeyCeremony starts a local HTTP server, opens a browser tab, and
 // runs the WebAuthn registration or authentication ceremony. The factory parameter
 // allows different WebAuthn configurations (different RP names, etc.).
-func runGenericPasskeyCeremony(user webAuthnUser, registration bool, newWA webAuthnFactory) (*wa.Credential, error) {
+func runGenericPasskeyCeremony(ctx context.Context, user webAuthnUser, registration bool, newWA webAuthnFactory) (*wa.Credential, error) {
 	listener, err := net.Listen("tcp", "localhost:0")
 	if err != nil {
 		return nil, err
@@ -193,7 +209,7 @@ func runGenericPasskeyCeremony(user webAuthnUser, registration bool, newWA webAu
 	go srv.Serve(listener)
 	defer srv.Close()
 
-	_ = openPasskeyBrowser(origin)
+	_ = OpenPasskeyPage(origin)
 
 	select {
 	case cred := <-resultCh:
@@ -202,20 +218,15 @@ func runGenericPasskeyCeremony(user webAuthnUser, registration bool, newWA webAu
 		return nil, err
 	case <-time.After(2 * time.Minute):
 		return nil, fmt.Errorf("passkey ceremony timed out")
+	case <-ctx.Done():
+		// The deferred Close calls stop the local page and its listener.
+		return nil, ErrPasskeyCancelled
 	}
 }
 
-func openPasskeyBrowser(url string) error {
-	var cmd *exec.Cmd
-	switch runtime.GOOS {
-	case "windows":
-		cmd = exec.Command("rundll32", "url.dll,FileProtocolHandler", url)
-	case "darwin":
-		cmd = exec.Command("open", url)
-	default:
-		cmd = exec.Command("xdg-open", url)
-	}
-	return cmd.Start()
+// OpenPasskeyPage opens the ceremony page in the browser. Tests replace it.
+var OpenPasskeyPage = func(url string) error {
+	return OpenURL(url)
 }
 
 func passkeyHTML(registration bool) string {

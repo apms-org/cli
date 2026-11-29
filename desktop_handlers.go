@@ -2061,16 +2061,22 @@ func hRecoveryPasskeyRegister(s *desktopServer, p json.RawMessage) (any, error) 
 		s.mu.Unlock()
 		return nil, err
 	}
+	ctx, done, err := s.startPasskeyCeremony()
 	s.mu.Unlock()
-	userID, cred, err := src.RunRecoveryPasskeyRegistration()
 	if err != nil {
-		return nil, rpcErr("invalid", "Passkey registration failed: "+err.Error())
+		return nil, err
+	}
+	userID, cred, err := src.RunRecoveryPasskeyRegistrationContext(ctx)
+	done()
+	if err != nil {
+		return nil, passkeyRPCError("Passkey registration failed: ", err)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.requireWritable(); err != nil {
 		return nil, err
 	}
+	change := recoveryChange(s.vault.RecoveryPasskeyEnabled)
 	s.vault.RecoveryPasskeyEnabled = true
 	s.vault.RecoveryPasskeyUserID = userID
 	s.vault.RecoveryPasskeyCred = cred
@@ -2336,8 +2342,16 @@ func hRecoverVerify(s *desktopServer, p json.RawMessage) (any, error) {
 		if !info.RecoveryPasskeyEnabled {
 			return nil, rpcErr("invalid", "This vault has no recovery passkey.")
 		}
-		if err := src.VerifyRecoveryPasskeyFromHeader(info); err != nil {
-			return nil, rpcErr("invalid", "Passkey verification failed: "+err.Error())
+		s.mu.Lock()
+		ctx, done, err := s.startPasskeyCeremony()
+		s.mu.Unlock()
+		if err != nil {
+			return nil, err
+		}
+		err = src.VerifyRecoveryPasskeyFromHeaderContext(ctx, info)
+		done()
+		if err != nil {
+			return nil, passkeyRPCError("Passkey verification failed: ", err)
 		}
 		s.mu.Lock()
 		defer s.mu.Unlock()
