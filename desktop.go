@@ -208,9 +208,13 @@ func newDesktopServer(out io.Writer) *desktopServer {
 
 func runDesktopServer(out io.Writer, in io.Reader) error {
 	s := newDesktopServer(out)
-	_ = s.bridge.start()
+	if onMobile() {
+		s.setupAndroid()
+	} else {
+		_ = s.bridge.start()
+		go s.pollMCP()
+	}
 	s.startWatcher()
-	go s.pollMCP()
 
 	reader := bufio.NewReaderSize(in, 1<<20)
 	for {
@@ -283,6 +287,9 @@ func (s *desktopServer) respond(id json.RawMessage, result any, err error) {
 		var re *rpcError
 		if !errors.As(err, &re) {
 			re = mapGoError(err)
+		}
+		if onMobile() {
+			re = &rpcError{Code: re.Code, Message: mobileMessage(re.Message), Data: re.Data}
 		}
 		frame["error"] = re
 	} else {
@@ -494,6 +501,9 @@ func (s *desktopServer) touchIDDisabled() bool {
 }
 
 func (s *desktopServer) touchIDAvailable() bool {
+	if onMobile() {
+		return !s.touchIDDisabled() && androidBiometricAvailable()
+	}
 	if s.touchIDDisabled() || runtime.GOOS != "darwin" {
 		return false
 	}
@@ -508,6 +518,9 @@ func (s *desktopServer) touchIDAvailable() bool {
 }
 
 func (s *desktopServer) touchIDConfigured() bool {
+	if onMobile() {
+		return s.touchIDAvailable() && androidBiometricConfigured()
+	}
 	if s.touchIDDisabled() || runtime.GOOS != "darwin" {
 		return false
 	}
@@ -530,13 +543,14 @@ type touchReply struct {
 	OK      bool   `json:"ok"`
 	Code    string `json:"code"`
 	Message string `json:"message"`
+	Secret  string `json:"secret,omitempty"`
 }
 
 // touchIDByApp reports whether the desktop app checks fingerprints itself.
 // The app sets APM_DESKTOP_TOUCHID=app; anything else (pm desktop on its own,
 // the web bridge) uses osascript the way the CLI does.
 func touchIDByApp() bool {
-	return os.Getenv("APM_DESKTOP_TOUCHID") == "app"
+	return onMobile() || os.Getenv("APM_DESKTOP_TOUCHID") == "app"
 }
 
 // verifyTouchID asks for a fingerprint. Under the desktop app pm emits
@@ -544,14 +558,21 @@ func touchIDByApp() bool {
 // APM rather than osascript. inline asks the app to run it in the lock screen
 // itself, with no system dialog. Callers must not hold s.mu.
 func (s *desktopServer) verifyTouchID(reason string, inline bool) error {
+	_, err := s.promptTouchID(reason, inline, false)
+	return err
+}
+
+// promptTouchID runs verifyTouchID. On Android, wantSecret asks the app to
+// decrypt the master password with the same fingerprint check and return it.
+func (s *desktopServer) promptTouchID(reason string, inline, wantSecret bool) (string, error) {
 	if !touchIDByApp() {
 		if err := touchid.Authenticate(reason); err != nil {
 			if errors.Is(err, touchid.ErrAuthFailed) {
-				return rpcErr("touchid_failed", "Touch ID was cancelled or did not match.")
+				return "", rpcErr("touchid_failed", "Touch ID was cancelled or did not match.")
 			}
-			return rpcErr("touchid_failed", "Touch ID failed: "+err.Error())
+			return "", rpcErr("touchid_failed", "Touch ID failed: "+err.Error())
 		}
-		return nil
+		return "", nil
 	}
 	ch := make(chan touchReply, 1)
 	s.touchMu.Lock()
@@ -564,7 +585,7 @@ func (s *desktopServer) verifyTouchID(reason string, inline bool) error {
 		delete(s.touchWait, id)
 		s.touchMu.Unlock()
 	}()
-	s.emit("touchid.prompt", map[string]any{"id": id, "reason": reason, "inline": inline})
+	s.emit("touchid.prompt", map[string]any{"id": id, "reason": reason, "inline": inline, "secret": wantSecret})
 	var r touchReply
 	select {
 	case r = <-ch:
@@ -573,17 +594,20 @@ func (s *desktopServer) verifyTouchID(reason string, inline bool) error {
 		r = touchReply{Code: "cancelled"}
 	}
 	if r.OK {
-		return nil
+		return r.Secret, nil
+	}
+	if onMobile() {
+		return "", biometricReplyErr(r)
 	}
 	switch r.Code {
 	case "cancelled":
-		return rpcErr("touchid_cancelled", "Touch ID was cancelled.")
+		return "", rpcErr("touchid_cancelled", "Touch ID was cancelled.")
 	case "lockout":
-		return rpcErr("touchid_locked", "Touch ID is locked after too many tries. Unlock with your master password.")
+		return "", rpcErr("touchid_locked", "Touch ID is locked after too many tries. Unlock with your master password.")
 	case "unavailable":
-		return rpcErr("touchid_unavailable", "Touch ID is not available on this Mac.")
+		return "", rpcErr("touchid_unavailable", "Touch ID is not available on this Mac.")
 	}
-	return rpcErr("touchid_failed", "Touch ID did not recognise that fingerprint.")
+	return "", rpcErr("touchid_failed", "Touch ID did not recognise that fingerprint.")
 }
 
 // hTouchIDReply answers a pending touchid.prompt. Electron's main process sends

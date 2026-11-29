@@ -24,6 +24,9 @@ var desktopMethods map[string]desktopMethod
 func init() {
 	desktopMethods = map[string]desktopMethod{
 		"app.hello":                 {fn: hAppHello},
+		"autofill.match":            {fn: hAutofillMatch},
+		"autofill.fill":             {fn: hAutofillFill},
+		"autofill.save":             {fn: hAutofillSave},
 		"vault.status":              {fn: hVaultStatus},
 		"vault.unlock":              {fn: hVaultUnlock},
 		"vault.unlockTouchID":       {fn: hVaultUnlockTouchID, long: true},
@@ -300,9 +303,27 @@ func (s *desktopServer) unlockWithPassword(p json.RawMessage, source string) (an
 	}
 	v, derr := src.DecryptVault(data, in.Password, 1)
 	if derr != nil {
+		if err := unreadableVault(data, derr); err != nil {
+			return nil, err
+		}
 		return nil, s.registerFailure(data)
 	}
 	return s.finishUnlock(in.Password, v, "password", true), nil
+}
+
+// unreadableVault tells a damaged file from a wrong password. Current vaults
+// check the password first, so any later failure means the password was
+// right and the file is incomplete or changed, often from a copy that did not
+// finish. That must not count as a wrong password. Older formats cannot tell
+// the two apart, so they return nil.
+func unreadableVault(data []byte, derr error) error {
+	if len(data) <= len(src.VaultHeader) || string(data[:len(src.VaultHeader)]) != src.VaultHeader {
+		return nil
+	}
+	if derr.Error() == "incorrect password" {
+		return nil
+	}
+	return rpcErrData("vault_damaged", "This vault file is damaged or incomplete, so APM cannot open it. Copy it again from the original.", map[string]any{"reason": derr.Error(), "size": len(data)})
 }
 
 func hVaultUnlockTouchID(s *desktopServer, p json.RawMessage) (any, error) {
@@ -327,12 +348,15 @@ func (s *desktopServer) unlockWithTouchID(reason string, inline bool) (any, erro
 	if !conf {
 		return nil, rpcErr("touchid_unavailable", "Touch ID is not set up for APM.")
 	}
-	if err := s.verifyTouchID(reason, inline); err != nil {
+	pass, err := s.promptTouchID(reason, inline, onMobile())
+	if err != nil {
 		return nil, err
 	}
-	pass, err := touchid.ReadPassword()
-	if err != nil {
-		return nil, rpcErr("touchid_failed", "Touch ID failed: "+err.Error())
+	if !onMobile() {
+		pass, err = touchid.ReadPassword()
+		if err != nil {
+			return nil, rpcErr("touchid_failed", "Touch ID failed: "+err.Error())
+		}
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -1791,6 +1815,8 @@ func hSecurityTouchID(s *desktopServer, p json.RawMessage) (any, error) {
 	var err error
 	if in.On {
 		err = storeTouchID(pass)
+	} else if onMobile() {
+		err = androidDeleteBiometric()
 	} else if touchIDByApp() {
 		err = touchid.Delete()
 	} else {

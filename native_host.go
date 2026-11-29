@@ -31,7 +31,7 @@ import (
 
 const nativeHostName = "dev.apm.bridge"
 
-// apmExtensionID is pinned by the manifest key in extension/scripts.
+// apmExtensionID is pinned by the manifest key in extension/chrome/scripts.
 const apmExtensionID = "ioooalainhfihaebgpbmngoaojmfdlac"
 
 // nativeChunk keeps each message under the 1 MiB the browser accepts from a
