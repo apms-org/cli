@@ -64,6 +64,7 @@ type SyncStatus struct {
 	NeedsEmailVerification bool              `json:"needsEmailVerification,omitempty"`
 	KeysChanged            bool              `json:"keysChanged,omitempty"`
 	Locked                 bool              `json:"locked,omitempty"`
+	CloudOnly              bool              `json:"cloudOnly,omitempty"`
 	Profile                *SyncProfile      `json:"profile,omitempty"`
 }
 
@@ -114,6 +115,12 @@ type Syncer struct {
 	// id: never the master password, the auth secret or the account key.
 	// It then only reports device events; everything else waits for unlock.
 	WatchWhileLocked bool
+	// OnCloudSynced runs after a successful sync cycle on a cloud-only
+	// device so the host can persist cloud.json and remove local vault.dat.
+	OnCloudSynced func(st *SyncState)
+	// OnWipe runs when the account was cancelled with wipeDevices=true and
+	// this device is told to remove its local vault copy.
+	OnWipe func()
 
 	mu       sync.Mutex
 	state    string
@@ -353,6 +360,7 @@ func (s *Syncer) StatusOf(v *Vault) SyncStatus {
 	}
 	out.SignedIn = true
 	out.Email = st.Email
+	out.CloudOnly = st.CloudOnly
 	out.NeedsEmailVerification = !st.EmailVerified
 	out.KeysChanged = st.KeysChanged
 	status := st.DeviceStatus
@@ -650,6 +658,9 @@ func (s *Syncer) SyncNow(ctx context.Context) error {
 	s.lastSync = time.Now()
 	s.mu.Unlock()
 	s.setState(SyncStateIdle, "")
+	if cfg.st.CloudOnly && s.OnCloudSynced != nil {
+		s.OnCloudSynced(&cfg.st)
+	}
 	return nil
 }
 
@@ -1037,6 +1048,7 @@ func (s *Syncer) onServerEvent(deviceID string, ev SyncEvent) {
 		Device  *SyncDevice `json:"device"`
 		Version int64       `json:"version"`
 		Cursor  int64       `json:"cursor"`
+		Wipe    bool        `json:"wipe"`
 	}
 	_ = json.Unmarshal(ev.Data, &body)
 	locked := s.isLocked()
@@ -1066,6 +1078,13 @@ func (s *Syncer) onServerEvent(deviceID string, ev SyncEvent) {
 		s.emit("account.changed", nil)
 	case "device.revoked":
 		if body.Device != nil && body.Device.ID == deviceID {
+			if body.Wipe && s.OnWipe != nil {
+				s.forgetTokens()
+				s.relisten()
+				s.setState(SyncStateIdle, "")
+				s.OnWipe()
+				return
+			}
 			if locked {
 				s.setWatch(nil) // unlock signs out (RefreshDevice)
 				return

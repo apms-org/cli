@@ -606,8 +606,13 @@ func (f *Server) serveAPI(w http.ResponseWriter, r *http.Request) {
 		if !needApproved() {
 			return
 		}
+		wipe, _ := in["wipeDevices"].(bool)
 		for _, d := range acct.devices {
-			acct.broadcast("device.revoked", map[string]any{"device": devJSON(d)}, nil)
+			ev := map[string]any{"device": devJSON(d)}
+			if wipe && d.id != deviceID {
+				ev["wipe"] = true
+			}
+			acct.broadcast("device.revoked", ev, nil)
 		}
 		delete(f.accounts, userID)
 		w.WriteHeader(204)

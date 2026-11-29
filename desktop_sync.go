@@ -87,7 +87,45 @@ func newDesktopSyncer(s *desktopServer) *src.Syncer {
 	// The app keeps running while locked; a new device's sign-in request
 	// should still reach it (see Syncer.WatchWhileLocked).
 	sy.WatchWhileLocked = true
+	sy.OnCloudSynced = s.onCloudSynced
+	sy.OnWipe = s.onRemoteWipe
 	return sy
+}
+
+// onCloudSynced persists cloud.json and removes the local vault.dat once a
+// cloud-only vault has synced safely to the cloud.
+func (s *desktopServer) onCloudSynced(st *src.SyncState) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.isCloudOnly() {
+		return
+	}
+	name := ""
+	if s.vault != nil && s.vault.Desktop != nil {
+		name = s.vault.Desktop.Name
+	}
+	if err := src.SaveCloudPointer(s.vaultPath, src.CloudPointerFromSync(st, name)); err != nil {
+		return
+	}
+	_ = os.Remove(s.vaultPath)
+	s.lastWriteHash = ""
+}
+
+// onRemoteWipe runs when the account was cancelled with wipeDevices=true.
+// It locks this device and deletes its local vault.dat and cloud.json.
+func (s *desktopServer) onRemoteWipe() {
+	s.mu.Lock()
+	path := s.vaultPath
+	if s.unlocked() {
+		s.dropKey()
+	}
+	_ = os.Remove(path)
+	_ = src.RemoveCloudPointer(path)
+	s.lastWriteHash = ""
+	s.mu.Unlock()
+	src.LogAction("SYNC_WIPED", "Local vault removed after cloud cancellation")
+	s.emit("vault.wiped", map[string]any{"reason": "Cloud sync was cancelled and this device's local copy was removed."})
+	s.onSyncEvent("account.changed", nil)
 }
 
 // onSyncEvent turns an engine event into the app's event. It is never called
@@ -252,7 +290,8 @@ func (s *desktopServer) claimEmailRecheck() bool {
 
 func hAccountSignUp(s *desktopServer, p json.RawMessage) (any, error) {
 	var in struct {
-		Email string `json:"email"`
+		Email     string `json:"email"`
+		CloudOnly bool   `json:"cloudOnly"`
 	}
 	if err := decodeParams(p, &in); err != nil {
 		return nil, err
@@ -262,9 +301,15 @@ func hAccountSignUp(s *desktopServer, p json.RawMessage) (any, error) {
 	}
 	ctx, cancel := syncCtx()
 	defer cancel()
-	err := s.syncer.SignUp(ctx, in.Email)
+	err := s.syncer.SignUp(ctx, in.Email, in.CloudOnly)
 	if err == nil {
 		src.LogAction("SYNC_SIGNED_UP", "APM Sync account created")
+		if in.CloudOnly {
+			st := s.lockedSyncStatus()
+			if !st.NeedsEmailVerification {
+				_ = s.syncer.SyncNow(ctx)
+			}
+		}
 	}
 	return s.statusResult(err)
 }
@@ -278,7 +323,14 @@ func hAccountVerifyEmail(s *desktopServer, p json.RawMessage) (any, error) {
 	}
 	ctx, cancel := syncCtx()
 	defer cancel()
-	return s.statusResult(s.syncer.VerifyEmail(ctx, in.Code))
+	err := s.syncer.VerifyEmail(ctx, in.Code)
+	if err == nil {
+		st := s.lockedSyncStatus()
+		if st.CloudOnly {
+			_ = s.syncer.SyncNow(ctx)
+		}
+	}
+	return s.statusResult(err)
 }
 
 func hAccountResendVerification(s *desktopServer, p json.RawMessage) (any, error) {
@@ -326,8 +378,9 @@ type syncRunState struct {
 	// signInNew is the account.signInNew in progress, if any. While it runs
 	// the vault is in memory only and nothing may be written, except its
 	// own final write (finishing).
-	signInNew *signInNewRun
-	finishing bool
+	signInNew     *signInNewRun
+	finishing     bool
+	droppingCloud bool
 }
 
 type signInNewRun struct {
@@ -567,13 +620,32 @@ func hAccountSignOut(s *desktopServer, p json.RawMessage) (any, error) {
 	defer cancel()
 	s.mu.Lock()
 	inSignIn := s.syncRun.signInNew != nil
+	wasCloudOnly := s.isCloudOnly()
+	if wasCloudOnly {
+		s.syncRun.droppingCloud = true
+	}
 	s.mu.Unlock()
+	defer func() {
+		if wasCloudOnly {
+			s.mu.Lock()
+			s.syncRun.droppingCloud = false
+			s.mu.Unlock()
+		}
+	}()
 	err := s.syncer.SignOut(ctx)
 	if inSignIn {
 		// Cancelling Welcome sign-in: the device is gone from the account,
 		// and nothing was written on this device.
 		s.cancelSignInNew()
 		return s.lockedSyncStatus(), nil
+	}
+	if err == nil && wasCloudOnly {
+		s.mu.Lock()
+		_ = src.RemoveCloudPointer(s.vaultPath)
+		_ = os.Remove(s.vaultPath)
+		s.dropKey()
+		s.mu.Unlock()
+		s.emit("vault.locked", map[string]any{"reason": "signed_out"})
 	}
 	if err == nil {
 		src.LogAction("SYNC_SIGNED_OUT", "Signed out of APM Sync")
@@ -582,13 +654,76 @@ func hAccountSignOut(s *desktopServer, p json.RawMessage) (any, error) {
 }
 
 func hAccountDelete(s *desktopServer, p json.RawMessage) (any, error) {
+	var in struct {
+		WipeOtherDevices bool `json:"wipeOtherDevices"`
+	}
+	_ = decodeParams(p, &in)
 	ctx, cancel := syncCtx()
 	defer cancel()
-	err := s.syncer.DeleteAccount(ctx)
+	err := s.syncer.DeleteAccount(ctx, in.WipeOtherDevices)
 	if err == nil {
+		s.mu.Lock()
+		_ = src.RemoveCloudPointer(s.vaultPath)
+		s.mu.Unlock()
 		src.LogAction("SYNC_ACCOUNT_DELETED", "APM Sync account deleted")
 	}
 	return s.statusResult(err)
+}
+
+// unlockCloudWithPassword unlocks a cloud-only device using cloud.json and
+// the user's master password. Called with s.mu held; unlocks s.mu during
+// network calls and re-locks before returning.
+func (s *desktopServer) unlockCloudWithPassword(password string) (map[string]any, error) {
+	ptr, ok := src.LoadCloudPointer(s.vaultPath)
+	if !ok {
+		return nil, rpcErr("no_vault", "No vault found at "+s.vaultPath+".")
+	}
+	s.mu.Unlock()
+	ctx, cancel := syncCtx()
+	st, err := s.syncer.UnlockCloud(ctx, ptr, password)
+	if err != nil {
+		cancel()
+		s.mu.Lock()
+		if errors.Is(err, src.ErrDifferentPassword) || errors.Is(err, src.ErrSyncWrongPassword) || errors.Is(err, src.ErrSyncNoAccount) {
+			return nil, s.registerFailure(nil)
+		}
+		if src.APIErrorCode(err) == "device_revoked" {
+			_ = src.RemoveCloudPointer(s.vaultPath)
+			return nil, rpcErr("device_revoked", "This device was removed from your APM account.")
+		}
+		return nil, syncRPCError(err)
+	}
+	params, profileName, perr := buildCryptoProfile("", nil, "")
+	if perr != nil {
+		cancel()
+		s.mu.Lock()
+		return nil, perr
+	}
+	now := time.Now()
+	v := &src.Vault{
+		Profile:              profileName,
+		CurrentProfileParams: &params,
+		Spaces:               []string{"default"},
+		SecurityLevel:        1,
+		Desktop:              &src.DesktopState{Name: ptr.VaultName, Created: now, SpaceCreated: map[string]time.Time{}, SpaceColors: map[string]int{}},
+		Sync:                 st,
+	}
+	s.mu.Lock()
+	s.vault, s.password = v, password
+	s.mu.Unlock()
+
+	err = s.syncer.SyncNow(ctx)
+	cancel()
+	s.mu.Lock()
+	if err != nil {
+		s.dropKey()
+		if src.APIErrorCode(err) == "device_revoked" {
+			_ = src.RemoveCloudPointer(s.vaultPath)
+			return nil, rpcErr("device_revoked", "This device was removed from your APM account.")
+		}
+		return nil, syncRPCError(err)
+	}
+	return s.finishUnlock(password, v, "APM Sync", true), nil
 }
 
 // hAccountUpdatePassword follows keys.changed: another device changed the

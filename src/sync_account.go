@@ -149,9 +149,11 @@ func (s *Syncer) install(st *SyncState) error {
 }
 
 // SignUp creates an APM account with the unlocked vault's master password.
+// When cloudOnly is true, the local vault.dat is removed after the first
+// sync completes and only a cloud pointer remains on disk.
 // When the email has to be verified first, the account waits for the code
 // (VerifyEmail).
-func (s *Syncer) SignUp(ctx context.Context, email string) error {
+func (s *Syncer) SignUp(ctx context.Context, email string, cloudOnly ...bool) error {
 	email = strings.TrimSpace(email)
 	if !validSyncEmail(email) {
 		return errors.New("enter a valid email address")
@@ -163,6 +165,7 @@ func (s *Syncer) SignUp(ctx context.Context, email string) error {
 	secrets := DeriveSyncSecrets(password, email)
 	defer Wipe(secrets.WrapKey)
 	st := s.newSyncState(email, deviceID)
+	st.CloudOnly = len(cloudOnly) > 0 && cloudOnly[0]
 	st.AuthSecret = secrets.AuthSecret
 	sess, err := NewNeonAuth(st.AuthURL).SignUp(ctx, email, secrets.AuthSecret, syncDisplayName(email))
 	if err != nil {
@@ -290,6 +293,27 @@ func (s *Syncer) SignInNew(ctx context.Context, email, password string) (*SyncSt
 	return s.signIn(ctx, email, password, "")
 }
 
+// UnlockCloud authenticates a cloud-only device from its local CloudPointer
+// and master password, returning a SyncState with CloudOnly=true ready to
+// pull into an in-memory vault.
+func (s *Syncer) UnlockCloud(ctx context.Context, ptr *CloudPointer, password string) (*SyncState, error) {
+	if ptr == nil || strings.TrimSpace(ptr.Email) == "" {
+		return nil, ErrSyncNotSignedIn
+	}
+	st, err := s.signIn(ctx, ptr.Email, password, ptr.DeviceID)
+	if err != nil {
+		return nil, err
+	}
+	if ptr.AuthURL != "" {
+		st.AuthURL = ptr.AuthURL
+	}
+	if ptr.Server != "" {
+		st.Server = ptr.Server
+	}
+	st.CloudOnly = true
+	return st, nil
+}
+
 // SignOut forgets the account on this device and keeps the vault. It also
 // removes the device from the account and ends the session, when it can.
 func (s *Syncer) SignOut(ctx context.Context) error {
@@ -319,13 +343,16 @@ func (s *Syncer) SignOut(ctx context.Context) error {
 }
 
 // DeleteAccount deletes the account: its devices, keys and records on APM
-// Sync, then the Neon Auth user. The local vault stays.
-func (s *Syncer) DeleteAccount(ctx context.Context) error {
+// Sync, then the Neon Auth user. When wipeDevices is true, other devices are
+// told to remove their local copy; the vault on this device stays (and is
+// written back to disk if this device was cloud-only).
+func (s *Syncer) DeleteAccount(ctx context.Context, wipeDevices ...bool) error {
 	cfg, err := s.config()
 	if err != nil {
 		return err
 	}
-	if err := s.api(cfg).DeleteAccount(ctx); err != nil {
+	wipe := len(wipeDevices) > 0 && wipeDevices[0]
+	if err := s.api(cfg).DeleteAccount(ctx, wipe); err != nil {
 		return err
 	}
 	authErr := cfg.auth().DeleteUser(ctx, cfg.session(), cfg.st.AuthSecret)

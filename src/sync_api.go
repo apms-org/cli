@@ -365,9 +365,14 @@ func (a *SyncAPI) Push(ctx context.Context, changes []SyncChange) ([]PushResult,
 	return r.Results, r.Cursor, err
 }
 
-// DeleteAccount deletes the account's devices, keys and records.
-func (a *SyncAPI) DeleteAccount(ctx context.Context) error {
-	return a.call(ctx, http.MethodDelete, "/v1/account", nil, nil)
+// DeleteAccount deletes the account's devices, keys and records. When
+// wipeDevices is true, other devices are told to remove their local copy.
+func (a *SyncAPI) DeleteAccount(ctx context.Context, wipeDevices bool) error {
+	var body any
+	if wipeDevices {
+		body = map[string]any{"wipeDevices": true}
+	}
+	return a.call(ctx, http.MethodDelete, "/v1/account", body, nil)
 }
 
 // SyncEvent is one server-sent event.

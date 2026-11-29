@@ -147,6 +147,7 @@ func newAccountCmd() *cobra.Command {
 	}
 	var asJSON bool
 
+	var cloudOnly bool
 	signup := &cobra.Command{
 		Use:   "signup [email]",
 		Short: "Create an APM Sync account with this vault's master password",
@@ -154,11 +155,24 @@ func newAccountCmd() *cobra.Command {
 		Args:  cobra.MaximumNArgs(1),
 		Run: func(cmd *cobra.Command, args []string) {
 			email := argOrPrompt(args, "Email: ")
+			if !cmd.Flags().Changed("cloud-only") {
+				ans := strings.ToLower(strings.TrimSpace(promptLine("Keep a local vault.dat copy on this device? [Y/n]: ")))
+				cloudOnly = ans == "n" || ans == "no"
+			}
 			h, sy := cliSyncer(true)
+			sy.OnCloudSynced = func(st *src.SyncState) {
+				name := ""
+				if h.v != nil && h.v.Desktop != nil {
+					name = h.v.Desktop.Name
+				}
+				if err := src.SaveCloudPointer(vaultPath, src.CloudPointerFromSync(st, name)); err == nil {
+					_ = os.Remove(vaultPath)
+				}
+			}
 			ctx, cancel := syncContext()
 			defer cancel()
 			fmt.Println("Creating the account...")
-			if err := sy.SignUp(ctx, email); err != nil {
+			if err := sy.SignUp(ctx, email, cloudOnly); err != nil {
 				syncFail(err)
 			}
 			st := sy.Status()
@@ -175,8 +189,12 @@ func newAccountCmd() *cobra.Command {
 			}
 			color.Green("Signed in to APM Sync as %s.", email)
 			syncOnceAfter(h, sy)
+			if cloudOnly {
+				fmt.Println("Cloud-only mode is on: local vault.dat was removed.")
+			}
 		},
 	}
+	signup.Flags().BoolVar(&cloudOnly, "cloud-only", false, "Remove local vault.dat after syncing (cloud-only mode)")
 
 	login := &cobra.Command{
 		Use:     "login [email]",
@@ -234,9 +252,10 @@ func newAccountCmd() *cobra.Command {
 	}
 	status.Flags().BoolVar(&asJSON, "json", false, "Print the status as JSON")
 
+	var wipeOtherDevices bool
 	del := &cobra.Command{
 		Use:   "delete",
-		Short: "Delete the APM Sync account and everything synced (local vaults stay)",
+		Short: "Delete the APM Sync account and keep the vault on this device",
 		Args:  cobra.NoArgs,
 		Run: func(cmd *cobra.Command, args []string) {
 			_, sy := cliSyncer(true)
@@ -245,18 +264,24 @@ func newAccountCmd() *cobra.Command {
 				syncFail(src.ErrSyncNotSignedIn)
 			}
 			color.Yellow("This deletes the APM Sync account %s: its devices and every synced item on the server.", st.Email)
-			fmt.Println("The vaults on your devices stay, but they stop syncing.")
+			fmt.Println("This device keeps the local vault.dat.")
+			if !cmd.Flags().Changed("wipe-other-devices") {
+				ans := strings.ToLower(strings.TrimSpace(promptLine("Also remove the local vault copy from your other devices? [y/N]: ")))
+				wipeOtherDevices = ans == "y" || ans == "yes"
+			}
 			if !strings.EqualFold(strings.TrimSpace(promptLine("Type the account's email to confirm: ")), st.Email) {
 				cliFail("Cancelled.")
 			}
 			ctx, cancel := syncContext()
 			defer cancel()
-			if err := sy.DeleteAccount(ctx); err != nil {
+			if err := sy.DeleteAccount(ctx, wipeOtherDevices); err != nil {
 				syncFail(err)
 			}
-			color.Green("The APM Sync account was deleted.")
+			_ = src.RemoveCloudPointer(vaultPath)
+			color.Green("The APM Sync account was deleted. Your vault is saved locally on this device.")
 		},
 	}
+	del.Flags().BoolVar(&wipeOtherDevices, "wipe-other-devices", false, "Tell other devices on the account to remove their local vault copy")
 
 	devices := &cobra.Command{
 		Use:   "devices",

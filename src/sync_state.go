@@ -54,6 +54,10 @@ type SyncState struct {
 
 	// Enabled is the sync on/off switch. Signing in turns it on.
 	Enabled bool `json:"enabled,omitempty"`
+	// CloudOnly removes the local vault.dat after syncing and keeps the
+	// vault in memory while unlocked (cloud.json holds only the account
+	// pointer, no secrets or items).
+	CloudOnly bool `json:"cloud_only,omitempty"`
 
 	Cursor   int64                      `json:"cursor,omitempty"`
 	Records  map[string]SyncRecordState `json:"records,omitempty"`

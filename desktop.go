@@ -439,6 +439,10 @@ func (s *desktopServer) dropKey() {
 	s.emailSetup = nil
 }
 
+func (s *desktopServer) isCloudOnly() bool {
+	return s.vault != nil && s.vault.Sync != nil && s.vault.Sync.CloudOnly
+}
+
 func (s *desktopServer) writeVault(data []byte, recordCommit bool, note string) error {
 	if len(data) == 0 {
 		return errors.New("refusing to write an empty vault")
@@ -447,6 +451,11 @@ func (s *desktopServer) writeVault(data []byte, recordCommit bool, note string) 
 	// desktop_sync.go); nothing but its own final write may touch disk.
 	if s.syncRun.signInNew != nil && !s.syncRun.finishing {
 		return rpcErr("busy", "Signing in to APM Sync. Try again when it finishes.")
+	}
+	// Cloud-only vaults live in memory while unlocked and never write a
+	// local vault.dat to disk (until cloud sync is cancelled).
+	if s.isCloudOnly() || s.syncRun.droppingCloud {
+		return nil
 	}
 	hash := sha256Hex(data)
 	s.lastWriteHash = hash

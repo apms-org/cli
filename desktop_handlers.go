@@ -168,8 +168,11 @@ func headerRecoveryView(rec src.RecoveryData, ok bool) map[string]any {
 
 func hVaultStatus(s *desktopServer, p json.RawMessage) (any, error) {
 	exists := src.VaultExists(s.vaultPath)
+	cloudPtr, hasCloud := src.LoadCloudPointer(s.vaultPath)
+	cloudOnly := (!exists && hasCloud) || (s.unlocked() && s.isCloudOnly())
 	res := map[string]any{
-		"exists":     exists,
+		"exists":     exists || cloudOnly,
+		"cloudOnly":  cloudOnly,
 		"unlocked":   s.unlocked(),
 		"readonly":   s.unlocked() && s.isReadonly(),
 		"path":       s.vaultPath,
@@ -181,6 +184,16 @@ func hVaultStatus(s *desktopServer, p json.RawMessage) (any, error) {
 		"profile":    nil,
 		"size":       int64(0),
 		"modified":   int64(0),
+	}
+	if cloudOnly {
+		if s.unlocked() && s.vault.Sync != nil {
+			res["cloudEmail"] = s.vault.Sync.Email
+		} else if cloudPtr != nil {
+			res["cloudEmail"] = cloudPtr.Email
+			if cloudPtr.VaultName != "" {
+				res["vaultName"] = cloudPtr.VaultName
+			}
+		}
 	}
 	wait, failures := src.UnlockWait()
 	res["failures"] = failures
@@ -249,6 +262,9 @@ func (s *desktopServer) finishUnlock(password string, v *src.Vault, via string, 
 // or when the vault's opt-in lockout needs recovery.
 func (s *desktopServer) guardAttempt() error {
 	if !src.VaultExists(s.vaultPath) {
+		if src.HasCloudPointer(s.vaultPath) {
+			return guardRPCError(src.CheckUnlockAllowed(nil))
+		}
 		return rpcErr("no_vault", "No vault found at "+s.vaultPath+".")
 	}
 	data, _ := src.LoadVault(s.vaultPath)
@@ -299,6 +315,9 @@ func (s *desktopServer) unlockWithPassword(p json.RawMessage, source string) (an
 	defer func() { s.unlockSource = src.UnlockSourceDesktop }()
 	if err := s.guardAttempt(); err != nil {
 		return nil, err
+	}
+	if !src.VaultExists(s.vaultPath) && src.HasCloudPointer(s.vaultPath) {
+		return s.unlockCloudWithPassword(in.Password)
 	}
 	data, err := src.LoadVault(s.vaultPath)
 	if err != nil {
