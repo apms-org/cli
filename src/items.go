@@ -63,7 +63,6 @@ type DesktopState struct {
 	Settings     map[string]any           `json:"settings,omitempty"`
 	MCPEnabled   bool                     `json:"mcp_enabled,omitempty"`
 	MCPClients   map[string]bool          `json:"mcp_clients,omitempty"`
-	Policy       string                   `json:"policy,omitempty"`
 
 	RecoveryKeyCreated   time.Time `json:"recovery_key_created,omitempty"`
 	RecoveryCodesCreated time.Time `json:"recovery_codes_created,omitempty"`
@@ -91,6 +90,7 @@ var ItemTypes = []ItemTypeSpec{
 	{ID: "medical", VaultField: "MedicalRecords", JSONKey: "medical_records", TitleField: "Label", TitleKey: "label", Category: "MEDICAL", Secret: "insurance_id"},
 	{ID: "travel", VaultField: "TravelDocs", JSONKey: "travel_docs", TitleField: "Label", TitleKey: "label", Category: "TRAVEL", Secret: "booking_code"},
 	{ID: "contact", VaultField: "Contacts", JSONKey: "contacts", TitleField: "Name", TitleKey: "name", Category: "CONTACT"},
+	{ID: "identity", VaultField: "Identities", JSONKey: "identities", TitleField: "Name", TitleKey: "name", Category: "IDENTITY"},
 	{ID: "recovery", VaultField: "RecoveryCodeItems", JSONKey: "recovery_codes", TitleField: "Service", TitleKey: "service", Category: "RECOVERY", Secret: "codes"},
 	{ID: "apikey", VaultField: "APIKeys", JSONKey: "api_keys", TitleField: "Name", TitleKey: "name", Category: "APIKEY", Secret: "key"},
 	{ID: "token", VaultField: "Tokens", JSONKey: "tokens", TitleField: "Name", TitleKey: "name", Category: "TOKEN", Secret: "token"},

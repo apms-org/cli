@@ -1105,7 +1105,11 @@ func (s *desktopServer) itemView(ref src.VaultItemRef) map[string]any {
 	item["type"] = ref.Spec.ID
 	item["space"] = ref.Space
 	item["fav"] = s.isFavorite(ref.ID)
-	item["f"] = s.vault.ItemRecordFields(ref)
+	fields := s.vault.ItemRecordFields(ref)
+	item["f"] = fields
+	item["title"] = src.ItemTitle(ref.Spec.ID, fields)
+	item["subtitle"] = src.ItemSubtitle(ref.Spec.ID, fields)
+	item["iconHost"] = src.ItemIconHost(ref.Spec.ID, fields)
 	item["passkeys"] = passkeyViews(s.vault.ItemPasskeys(ref))
 	item["versions"] = s.versionsFor(ref.ID)
 	return item
@@ -1121,7 +1125,10 @@ func (s *desktopServer) trashView(t src.TrashedItem) map[string]any {
 	item["type"] = t.Type
 	item["space"] = t.Space
 	item["fav"] = t.Favorite
-	item["f"] = t.Fields()
+	fields := t.Fields()
+	item["f"] = fields
+	item["title"] = src.ItemTitle(t.Type, fields)
+	item["subtitle"] = src.ItemSubtitle(t.Type, fields)
 	item["passkeys"] = passkeyViews(t.Passkeys())
 	item["versions"] = s.versionsFor(t.ID)
 	item["deletedAt"] = ms(t.DeletedAt)
@@ -1400,7 +1407,7 @@ func currentMCPPolicyView() map[string]any {
 var mcpTypeToItemType = map[string]string{
 	"password": "password", "totp": "totp", "token": "token", "note": "note", "api_key": "apikey", "ssh_key": "ssh_key",
 	"wifi": "wifi", "recovery_code": "recovery", "certificate": "certificate", "banking": "banking", "document": "document",
-	"gov_id": "govid", "medical": "medical", "travel": "travel", "contact": "contact", "cloud": "cloud", "k8s_secret": "k8s",
+	"gov_id": "govid", "medical": "medical", "travel": "travel", "contact": "contact", "identity": "identity", "cloud": "cloud", "k8s_secret": "k8s",
 	"docker": "docker", "ssh_config": "ssh_config", "cicd": "cicd", "license": "license", "contract": "legal",
 	"audio": "audio", "video": "video", "photo": "photo",
 }
@@ -1537,26 +1544,6 @@ func cliSessionView() map[string]any {
 	return map[string]any{"active": true, "expires": ms(sess.Expiry), "lastUsed": ms(sess.LastUsed), "readonly": sess.ReadOnly, "inactivity": sess.InactivityTimeout.Milliseconds()}
 }
 
-func (s *desktopServer) policyDir() string {
-	return filepath.Join(filepath.Dir(s.vaultPath), "policies")
-}
-
-func (s *desktopServer) policiesView() []map[string]any {
-	list, _ := src.LoadPolicies(s.policyDir())
-	out := []map[string]any{}
-	for _, p := range list {
-		out = append(out, map[string]any{
-			"name":              p.Name,
-			"min_length":        p.PasswordPolicy.MinLength,
-			"require_uppercase": p.PasswordPolicy.RequireUpper,
-			"require_numbers":   p.PasswordPolicy.RequireNumbers,
-			"require_symbols":   p.PasswordPolicy.RequireSymbols,
-			"rotate_every_days": p.RotationPolicy.RotateEveryDays,
-		})
-	}
-	return out
-}
-
 func (s *desktopServer) totpOrderView(refs []src.VaultItemRef) []string {
 	byKey := map[string]string{}
 	for _, r := range refs {
@@ -1642,7 +1629,6 @@ func (s *desktopServer) snapshot() map[string]any {
 			"anomaly":       v.AnomalyDetectionEnabled,
 			"breachCheck":   src.BreachEnabled(v),
 			"lockoutAfter":  v.LockoutAfter,
-			"policy":        v.ActivePolicy.Name,
 			"activeSpace":   v.CurrentSpace,
 			"version":       Version,
 		},
@@ -1660,7 +1646,6 @@ func (s *desktopServer) snapshot() map[string]any {
 		"mcp":        s.mcpView(),
 		"sessions":   sessionsView(),
 		"cliSession": cliSessionView(),
-		"policies":   s.policiesView(),
 		"totpOrder":  s.totpOrderView(refs),
 		"readonly":   s.isReadonly(),
 	}

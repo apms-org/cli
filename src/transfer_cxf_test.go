@@ -83,6 +83,7 @@ func TestCXFRoundTrip(t *testing.T) {
 	must(v.AddItem("apikey", "", map[string]any{"name": "Stripe", "service": "stripe.com", "key": "sk_test_123"}))
 	must(v.AddItem("govid", "", map[string]any{"name": "My passport", "type": "Passport", "id_number": "X1234567", "expiry": "2030-01-01"}))
 	must(v.AddItem("license", "", map[string]any{"product_name": "Sketch", "serial_key": "AAAA-BBBB"}))
+	must(v.AddItem("identity", "", identityRoundTripFields))
 
 	data, sum, err := v.ExportTransfer("cxf", ExportSelection{Passkeys: true}, ExportOptions{VaultName: "Personal", Secrets: true})
 	if err != nil {
@@ -163,6 +164,21 @@ func TestCXFRoundTrip(t *testing.T) {
 	}
 	if l := cxfFind(set, "license", "Sketch"); l == nil || l.Get("serial_key") != "AAAA-BBBB" {
 		t.Fatalf("license %+v", l)
+	}
+	id := cxfFind(set, "identity", "Home")
+	if id == nil {
+		t.Fatal("identity missing")
+	}
+	for k, want := range identityRoundTripFields {
+		if got := id.Get(k); got != want {
+			t.Errorf("identity %s = %q, want %q", k, got, want)
+		}
+	}
+	// Other managers read the standard person-name and address credentials.
+	for _, want := range []string{`"type": "person-name"`, `"type": "address"`, `"postalCode"`} {
+		if !strings.Contains(string(data), want) {
+			t.Errorf("export lacks %s", want)
+		}
 	}
 
 	// Importing into an empty vault brings every passkey in usable.
@@ -268,5 +284,39 @@ func TestCXFDetectIgnoresOtherJSON(t *testing.T) {
 		if s := detectCXF("x.json", []byte(doc)); s != 0 {
 			t.Fatalf("%s detected as CXF (%d)", doc, s)
 		}
+	}
+}
+
+func TestCXFPersonNameAndAddressImportAsIdentity(t *testing.T) {
+	doc := `{"version": {"major": 1, "minor": 0}, "exporterRpId": "exporter.example.com", "exporterDisplayName": "Exporter", "timestamp": 0, "accounts": [{
+  "id": "YWNjb3VudA", "username": "", "email": "", "collections": [],
+  "items": [{"id": "aWQx", "title": "Home", "credentials": [
+    {"type": "person-name", "given": {"fieldType": "string", "value": "Ada"}, "given2": {"fieldType": "string", "value": "K"}, "surname": {"fieldType": "string", "value": "Lovelace"}, "title": {"fieldType": "string", "value": "Countess"}},
+    {"type": "address", "streetAddress": {"fieldType": "string", "value": "1 Road\nFlat 2"}, "city": {"fieldType": "string", "value": "London"}, "territory": {"fieldType": "subdivision-code", "value": "LND"}, "postalCode": {"fieldType": "string", "value": "N1 9GU"}, "country": {"fieldType": "country-code", "value": "GB"}, "tel": {"fieldType": "string", "value": "+44 20 7946 0000"}},
+    {"type": "address", "streetAddress": {"fieldType": "string", "value": "2 Lane"}, "city": {"fieldType": "string", "value": "Paris"}}
+  ]}]
+}]}`
+	set, err := ParseTransfer("x.json", []byte(doc), "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := cxfFind(set, "identity", "Home")
+	if id == nil {
+		t.Fatalf("identity missing: %+v", set.Items)
+	}
+	want := map[string]string{"first_name": "Ada", "middle_name": "K", "last_name": "Lovelace", "address1": "1 Road", "address2": "Flat 2", "city": "London",
+		"state": "LND", "postal_code": "N1 9GU", "country": "GB", "phone": "+44 20 7946 0000"}
+	for k, v := range want {
+		if got := id.Get(k); got != v {
+			t.Errorf("%s = %q, want %q", k, got, v)
+		}
+	}
+	if cxfFind(set, "contact", "Home") != nil {
+		t.Fatal("person-name and address must not import as a contact")
+	}
+	// Values an identity has no field for go to its companion note.
+	n := cxfFind(set, "note", "Home notes")
+	if n == nil || !strings.Contains(n.Get("content"), "Other address: 2 Lane, Paris") || !strings.Contains(n.Get("content"), "Title: Countess") {
+		t.Fatalf("leftovers not kept: %+v (items %+v)", n, set.Items)
 	}
 }

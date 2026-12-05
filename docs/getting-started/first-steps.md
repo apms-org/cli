@@ -68,6 +68,7 @@ The current interactive add flow supports 25 entry types:
 - Medical record
 - Travel document
 - Contact
+- Identity
 - Cloud credential
 - Kubernetes secret
 - Docker registry
@@ -95,7 +96,6 @@ Useful early commands:
 - `pm totp [entry_name]` for one-off TOTP retrieval
 - `pm gen` for password generation
 - `pm cinfo` for vault crypto parameters
-- `pm loaded` to inspect loaded policies
 
 ## 6. Lock when done
 

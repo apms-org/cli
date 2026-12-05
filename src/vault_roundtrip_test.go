@@ -193,19 +193,21 @@ func TestVaultSpaceIsolation(t *testing.T) {
 	}
 }
 
-// Vaults saved before the old sync settings were removed still carry their
-// keys. They must open as before and lose those keys on the next save.
+// Vaults saved before the old sync settings and the password policy were
+// removed still carry their keys. They must open as before and lose those keys on the next save.
 func TestVaultWithRetiredKeysOpensAndDropsThem(t *testing.T) {
 	retired := []string{"retrieval_key", "cloud_file_id", "cloud_credentials", "cloud_token", "last_cloud_provider",
 		"drive_sync_mode", "drive_key_metadata_consent", "github_token", "github_repo", "dropbox_token",
-		"dropbox_sync_mode", "dropbox_key_metadata_consent", "dropbox_file_id"}
+		"dropbox_sync_mode", "dropbox_key_metadata_consent", "dropbox_file_id", "active_policy", "policy"}
 	old := []byte(`{"profile":"standard","spaces":["default"],
 		"entries":[{"account":"github","username":"alice","password":"s3cret"}],
 		"retrieval_key":"k","cloud_file_id":"f","cloud_credentials":"e30=","cloud_token":"e30=",
 		"last_cloud_provider":"x","drive_sync_mode":"apm_public","drive_key_metadata_consent":true,
 		"github_token":"t","github_repo":"o/r","dropbox_token":"e30=","dropbox_sync_mode":"apm_public",
 		"dropbox_key_metadata_consent":true,"dropbox_file_id":"/v.dat",
-		"desktop":{"name":"Home","sync_auto":true,"sync_last":{"x":"2025-01-01T00:00:00Z"},"sync_error":{"x":"e"}}}`)
+		"active_policy":{"Name":"corp","PasswordPolicy":{"MinLength":12,"RequireUpper":true}},
+		"watchtower":{"settings":{"alerts":false,"profile":1,"policy":"corp","touch_id":false}},
+		"desktop":{"name":"Home","policy":"corp","sync_auto":true,"sync_last":{"x":"2025-01-01T00:00:00Z"},"sync_error":{"x":"e"}}}`)
 	var v Vault
 	if err := json.Unmarshal(old, &v); err != nil {
 		t.Fatalf("old vault JSON did not decode: %v", err)

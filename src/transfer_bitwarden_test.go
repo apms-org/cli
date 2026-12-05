@@ -176,9 +176,13 @@ func TestBitwardenJSONImport(t *testing.T) {
 	if bwFind(set, "note", "Visa notes") == nil {
 		t.Fatal("cardholder and brand should land in a companion note")
 	}
-	me := bwFind(set, "contact", "Me")
-	if me == nil || me.Get("email") != "ada@example.com" || !strings.Contains(me.Get("address"), "London N1") {
-		t.Fatalf("contact %+v", me)
+	me := bwFind(set, "identity", "Me")
+	if me == nil || me.Get("first_name") != "Ada" || me.Get("last_name") != "Lovelace" || me.Get("email") != "ada@example.com" || me.Get("phone") != "555" ||
+		me.Get("company") != "Engines" || me.Get("address1") != "1 Road" || me.Get("city") != "London" || me.Get("postal_code") != "N1" || me.Get("country") != "GB" {
+		t.Fatalf("identity %+v", me)
+	}
+	if bwFind(set, "contact", "Me") != nil {
+		t.Fatal("a Bitwarden identity must not import as a contact")
 	}
 	if g := bwFind(set, "govid", "Ada Lovelace national ID"); g == nil || g.Get("id_number") != "123-45-6789" || g.Get("type") != "National ID" {
 		t.Fatalf("ssn govid %+v", g)
@@ -338,6 +342,7 @@ func TestBitwardenExportRoundTrip(t *testing.T) {
 		{Type: "totp", Title: "Lonely", Fields: map[string]any{"account": "Lonely", "secret": "JBSWY3DPEHPK3PXQ"}, Link: -1},
 		{Type: "apikey", Title: "Stripe", Fields: map[string]any{"name": "Stripe", "service": "stripe", "key": "sk_live_x"}, Link: -1},
 		{Type: "banking", Title: "Visa", Fields: map[string]any{"label": "Visa", "type": "Card", "details": "4111", "cvv": "1", "expiry": "03/29"}, Link: -1},
+		{Type: "identity", Title: "Home", Fields: identityRoundTripFields, Link: -1},
 	}
 	for _, pw := range []string{"", "export-pass"} {
 		out, err := writeBitwardenExport(items, ExportOptions{Password: pw})
@@ -371,8 +376,24 @@ func TestBitwardenExportRoundTrip(t *testing.T) {
 		if c := bwFind(set, "banking", "Visa"); c == nil || c.Get("expiry") != "03/29" || c.Get("details") != "4111" {
 			t.Fatalf("card %+v", c)
 		}
+		id := bwFind(set, "identity", "Home")
+		if id == nil {
+			t.Fatal("identity lost")
+		}
+		for k, v := range identityRoundTripFields {
+			if got := id.Get(k); got != v {
+				t.Errorf("identity %s = %q, want %q", k, got, v)
+			}
+		}
+		if len(id.Extra) != 0 {
+			t.Errorf("identity fields leaked into notes: %v", id.Extra)
+		}
 		if pw != "" && !set.Encrypted {
 			t.Fatal("expected encrypted export")
 		}
 	}
 }
+
+var identityRoundTripFields = map[string]any{"name": "Home", "first_name": "Ada", "middle_name": "K", "last_name": "Lovelace", "email": "ada@example.com",
+	"phone": "+44 20 7946 0000", "company": "Engines", "job_title": "Analyst", "address1": "1 Road", "address2": "Flat 2", "city": "London",
+	"state": "Greater London", "postal_code": "N1 9GU", "country": "GB", "birth_date": "1815-12-10"}

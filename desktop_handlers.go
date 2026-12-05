@@ -37,6 +37,8 @@ func init() {
 		"vault.readonly":            {fn: hVaultReadonly},
 		"vault.setup":               {fn: hVaultSetup},
 		"vault.snapshot":            {fn: hVaultSnapshot},
+		"types.list":                {fn: hTypesList},
+		"totp.codes":                {fn: hTOTPCodes},
 		"vault.destroy":             {fn: hVaultDestroy},
 		"vault.meta":                {fn: hVaultMeta},
 		"vault.settings":            {fn: hVaultSettings},
@@ -60,6 +62,8 @@ func init() {
 		"totp.order":                {fn: hTOTPOrder},
 		"passkey.remove":            {fn: hPasskeyRemove},
 		"passkey.rename":            {fn: hPasskeyRename},
+		"password.generate":         {fn: hPasswordGenerate},
+		"password.strength":         {fn: hPasswordStrength},
 		"space.add":                 {fn: hSpaceAdd},
 		"space.rename":              {fn: hSpaceRename},
 		"space.delete":              {fn: hSpaceDelete},
@@ -67,8 +71,6 @@ func init() {
 		"security.changePassword":   {fn: hChangePassword},
 		"security.profile":          {fn: hSecurityProfile},
 		"security.touchId":          {fn: hSecurityTouchID, long: true},
-		"policy.load":               {fn: hPolicyLoad},
-		"policy.clear":              {fn: hPolicyClear},
 		"recovery.email.start":      {fn: hRecoveryEmailStart, long: true},
 		"recovery.email.verify":     {fn: hRecoveryEmailVerify, long: true},
 		"recovery.key.create":       {fn: hRecoveryKeyCreate},
@@ -491,7 +493,6 @@ func hVaultSetup(s *desktopServer, p json.RawMessage) (any, error) {
 		if err := os.MkdirAll(dir, 0700); err != nil {
 			return nil, err
 		}
-		_ = os.MkdirAll(filepath.Join(dir, "policies"), 0750)
 		now := time.Now()
 		v := &src.Vault{
 			Profile:              profileName,
@@ -555,6 +556,60 @@ func hVaultSnapshot(s *desktopServer, p json.RawMessage) (any, error) {
 		return nil, err
 	}
 	return s.snapshot(), nil
+}
+
+// hTypesList returns the item type registry, so every app lists, shows and
+// edits items the same way. It works while the vault is locked.
+func hTypesList(s *desktopServer, p json.RawMessage) (any, error) {
+	return map[string]any{"groups": src.ItemGroups, "types": src.ItemPresentations}, nil
+}
+
+// hTOTPCodes returns the current and next one-time code for every login and
+// authenticator item that has a setup key, or for the ids asked for. Codes
+// are 6 digits on a 30 s period, as everywhere else in APM.
+func hTOTPCodes(s *desktopServer, p json.RawMessage) (any, error) {
+	var in struct {
+		IDs []string `json:"ids"`
+	}
+	if err := decodeParams(p, &in); err != nil {
+		return nil, err
+	}
+	if err := s.requireUnlocked(); err != nil {
+		return nil, err
+	}
+	want := map[string]bool{}
+	for _, id := range in.IDs {
+		want[id] = true
+	}
+	now := time.Now()
+	codes := []map[string]any{}
+	for _, r := range s.vault.ItemRefs() {
+		if len(want) > 0 && !want[r.ID] {
+			continue
+		}
+		key := "secret"
+		if r.Spec.ID == "password" {
+			key = "totp"
+		} else if r.Spec.ID != "totp" {
+			continue
+		}
+		secret, _ := s.vault.ItemRecordFields(r)[key].(string)
+		if strings.TrimSpace(secret) == "" {
+			continue
+		}
+		codes = append(codes, totpView(r.ID, secret, now))
+	}
+	return map[string]any{"now": ms(now), "period": src.TOTPPeriod, "codes": codes}, nil
+}
+
+func totpView(id, secret string, now time.Time) map[string]any {
+	code, err := src.TOTPAt(secret, now)
+	if err != nil {
+		return map[string]any{"id": id, "error": "This setup key isn't valid."}
+	}
+	window := now.Truncate(src.TOTPPeriod * time.Second)
+	next, _ := src.TOTPAt(secret, window.Add(src.TOTPPeriod*time.Second))
+	return map[string]any{"id": id, "code": code, "next": next, "expiresAt": ms(window.Add(src.TOTPPeriod * time.Second))}
 }
 
 func hVaultDestroy(s *desktopServer, p json.RawMessage) (any, error) {
@@ -754,21 +809,6 @@ func hVaultBackup(s *desktopServer, p json.RawMessage) (any, error) {
 	return map[string]any{"ok": true, "bytes": len(data)}, nil
 }
 
-func (s *desktopServer) checkPolicy(typeID string, f map[string]any) error {
-	pol := s.vault.ActivePolicy
-	if pol.Name == "" || (typeID != "password" && typeID != "wifi") {
-		return nil
-	}
-	pw, ok := f["password"]
-	if !ok {
-		return nil
-	}
-	if err := pol.PasswordPolicy.Validate(toStr(pw)); err != nil {
-		return rpcErr("invalid", "Policy "+pol.Name+": "+err.Error())
-	}
-	return nil
-}
-
 func hItemAdd(s *desktopServer, p json.RawMessage) (any, error) {
 	var in struct {
 		Type  string         `json:"type"`
@@ -784,9 +824,6 @@ func hItemAdd(s *desktopServer, p json.RawMessage) (any, error) {
 	}
 	if in.F == nil {
 		in.F = map[string]any{}
-	}
-	if err := s.checkPolicy(in.Type, in.F); err != nil {
-		return nil, err
 	}
 	space := s.ensureSpace(normalizeSpaceParam(in.Space))
 	ref, err := s.vault.AddItem(in.Type, space, in.F)
@@ -827,15 +864,11 @@ func (s *desktopServer) pushVersion(id string, f map[string]any) {
 }
 
 func (s *desktopServer) updateItem(id string, f map[string]any, space *string, versioned bool) (src.VaultItemRef, error) {
-	ref, ok := s.vault.FindItem(id)
-	if !ok {
+	if _, ok := s.vault.FindItem(id); !ok {
 		return src.VaultItemRef{}, rpcErr("not_found", "That item no longer exists.")
 	}
 	if f == nil {
 		f = map[string]any{}
-	}
-	if err := s.checkPolicy(ref.Spec.ID, f); err != nil {
-		return src.VaultItemRef{}, err
 	}
 	before := s.vault.ItemRefs()
 	newRef, prev, err := s.vault.UpdateItem(id, f, space)
@@ -1880,47 +1913,6 @@ func hSecurityTouchID(s *desktopServer, p json.RawMessage) (any, error) {
 		return map[string]any{"ok": true, "notice": desktopNotifyTo(src.CurrentNoticeAddress(), touch)}, nil
 	}
 	return s.withSnapshot(map[string]any{"notice": s.notify(touch)}), nil
-}
-
-func hPolicyLoad(s *desktopServer, p json.RawMessage) (any, error) {
-	var in struct {
-		Name string `json:"name"`
-	}
-	if err := decodeParams(p, &in); err != nil {
-		return nil, err
-	}
-	if err := s.requireWritable(); err != nil {
-		return nil, err
-	}
-	policies, err := src.LoadPolicies(s.policyDir())
-	if err != nil {
-		return nil, err
-	}
-	for _, pol := range policies {
-		if pol.Name == in.Name {
-			s.vault.ActivePolicy = pol
-			s.desktop().Policy = pol.Name
-			if err := s.save("Loaded policy " + pol.Name); err != nil {
-				return nil, err
-			}
-			src.LogAction("POLICY_LOADED", "Policy: "+pol.Name)
-			return s.withSnapshot(nil), nil
-		}
-	}
-	return nil, rpcErr("not_found", "Policy "+in.Name+" was not found in "+s.policyDir()+".")
-}
-
-func hPolicyClear(s *desktopServer, p json.RawMessage) (any, error) {
-	if err := s.requireWritable(); err != nil {
-		return nil, err
-	}
-	s.vault.ActivePolicy = src.Policy{}
-	s.desktop().Policy = ""
-	if err := s.save("Cleared policy"); err != nil {
-		return nil, err
-	}
-	src.LogAction("POLICY_CLEARED", "Active policy removed")
-	return s.withSnapshot(nil), nil
 }
 
 func sixDigitCode() (string, [32]byte, error) {

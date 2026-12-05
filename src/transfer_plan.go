@@ -585,6 +585,7 @@ func sameStringSet(a, b []string) bool {
 var fieldOrders = map[string][]string{
 	"password": {"account", "username", "password", "website", "urls", "notes"},
 	"totp":     {"account", "secret", "domain"},
+	"identity": {"name", "first_name", "middle_name", "last_name", "email", "phone", "company", "job_title", "address1", "address2", "city", "state", "postal_code", "country", "birth_date"},
 }
 
 func fieldOrder(typ, key string) int {
@@ -606,6 +607,8 @@ var fieldLabels = map[string]string{
 	"webhook": "Webhook", "env_vars": "Environment variables", "cert_data": "Certificate", "issuer": "Issuer", "expiry": "Expires", "details": "Number", "cvv": "CVV",
 	"serial_key": "Serial key", "activation_info": "Activation", "product_name": "Product", "summary": "Summary", "parties_involved": "Parties", "signed_date": "Signed",
 	"phone": "Phone", "email": "Email", "address": "Address", "emergency": "Emergency contact", "prescriptions": "Prescriptions", "allergies": "Allergies", "tags": "Tags",
+	"first_name": "First name", "middle_name": "Middle name", "last_name": "Last name", "company": "Company", "job_title": "Job title", "address1": "Address line 1",
+	"address2": "Address line 2", "city": "City", "state": "State or region", "postal_code": "Postal code", "country": "Country", "birth_date": "Date of birth",
 }
 
 func FieldLabel(typ, key string) string {
@@ -627,7 +630,7 @@ func FieldLabel(typ, key string) string {
 
 func isSecretField(typ, key string) bool {
 	switch key {
-	case "password", "secret", "key", "token", "private_key", "secret_key", "access_key", "cvv", "details", "serial_key", "webhook", "id_number", "codes", "booking_code", "insurance_id", "env_vars":
+	case "password", "secret", "key", "token", "private_key", "secret_key", "access_key", "cvv", "details", "serial_key", "webhook", "id_number", "codes", "booking_code", "insurance_id", "env_vars", "birth_date":
 		return true
 	}
 	if spec, ok := ItemTypeByID(typ); ok && spec.Secret == key && key != "content" && key != "summary" {

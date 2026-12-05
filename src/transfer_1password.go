@@ -143,7 +143,14 @@ type opField struct {
 	month                 int
 	sshKey                string
 	fileName, fileID      string
+	addr                  *opAddress
 	used                  bool
+}
+
+// opAddress is an address field's parts, kept so an identity gets them as
+// separate fields.
+type opAddress struct {
+	Street, City, State, Zip, Country string
 }
 
 type opFields []*opField
@@ -197,10 +204,9 @@ func decodeOPValue(v map[string]json.RawMessage, f *opField) {
 				f.text = rawString(raw)
 			}
 		case "address":
-			var a struct {
-				Street, City, State, Zip, Country string
-			}
+			var a opAddress
 			if json.Unmarshal(raw, &a) == nil {
+				f.addr = &a
 				parts := []string{}
 				for _, p := range []string{a.Street, strings.TrimSpace(a.City + " " + a.State + " " + a.Zip), a.Country} {
 					if strings.TrimSpace(p) != "" {
@@ -420,14 +426,30 @@ func add1PUXItem(set *TransferSet, x *opuxItem, folder string, archived bool, re
 		it.Set("content", notes)
 		setNotes = false
 	case "004":
-		it = NewTransferItem("contact", title)
+		it = NewTransferItem("identity", title)
 		first, last := fields.text("firstname", "first name"), fields.text("lastname", "last name")
-		if full := strings.TrimSpace(first + " " + last); full != "" && full != title {
-			it.Note("Name", full)
+		if it.Title == "" {
+			it.Title = strings.TrimSpace(first + " " + last)
 		}
-		it.Set("phone", fields.text("defphone", "cellphone", "homephone", "busphone", "phone"))
+		it.Set("first_name", first)
+		it.Set("middle_name", fields.text("initial", "middle name"))
+		it.Set("last_name", last)
 		it.Set("email", fields.text("email"))
-		it.Set("address", fields.text("address"))
+		it.Set("phone", fields.text("defphone", "cellphone", "homephone", "busphone", "phone"))
+		it.Set("company", fields.text("company"))
+		it.Set("job_title", fields.text("jobtitle", "job title", "occupation"))
+		it.Set("birth_date", fields.text("birthdate", "birth date"))
+		if a := fields.take("address"); a != nil && a.addr != nil {
+			line1, line2, _ := strings.Cut(strings.TrimSpace(a.addr.Street), "\n")
+			it.Set("address1", strings.TrimSpace(line1))
+			it.Set("address2", strings.TrimSpace(line2))
+			it.Set("city", strings.TrimSpace(a.addr.City))
+			it.Set("state", strings.TrimSpace(a.addr.State))
+			it.Set("postal_code", strings.TrimSpace(a.addr.Zip))
+			it.Set("country", strings.TrimSpace(a.addr.Country))
+		} else if a != nil {
+			it.Set("address1", a.text)
+		}
 	case "006":
 		it = NewTransferItem("document", title)
 		if d := x.Details.DocumentAttributes; d != nil {

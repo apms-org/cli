@@ -121,6 +121,7 @@ The decrypted JSON payload contains the full `Vault` struct:
   "medical_records": [...],
   "travel_entries": [...],
   "contacts": [...],
+  "identities": [...],
   "wifi_entries": [...],
   "photos": [...],
   "audio_entries": [...],

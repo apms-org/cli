@@ -79,16 +79,6 @@ The icon cache holds at most 2000 sites and drops the oldest first. Files are wr
 
 ---
 
-## Policy Files
-
-Policy files are loaded on demand from a user-specified directory. They are not persisted in the vault.
-
-```bash
-pm policy load ./policies/
-```
-
----
-
 ## Temporary Files
 
 | Pattern                | Purpose                |

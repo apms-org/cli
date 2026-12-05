@@ -16,7 +16,6 @@ graph TB
         B[vault.go — Vault & Entries]
         C[session.go — Sessions]
         D[security.go — Profiles & Alerts]
-        E[policy.go — Policy Engine]
         F[watchtower*.go — Watchtower Scan & Trust]
         G[unlock_guard.go — Wrong-Password Backoff]
         H[audit.go — Audit Log]
@@ -69,7 +68,6 @@ The domain layer contains all business logic. It operates entirely in memory aft
 | `session.go`           | Shell-scoped session management                  |
 | `ephemeral_session.go` | Delegated sessions with host/PID/agent binding   |
 | `security.go`          | Profile management, alerts, email masking        |
-| `policy.go`            | YAML policy loading and enforcement              |
 | `trust.go`             | Per-secret telemetry (access, rotation, flags)   |
 | `watchtower*.go`       | Watchtower checks, scoring, trust, breach check  |
 | `unlock_guard.go`      | Shared wrong-password backoff and lockout        |

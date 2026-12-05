@@ -156,6 +156,8 @@ func main() {
 					return "24"
 				case "25", "photo", "image", "picture":
 					return "25"
+				case "26", "identity":
+					return "26"
 				default:
 					return ""
 				}
@@ -165,7 +167,7 @@ func main() {
 				choice = resolveAddChoice(args[0])
 				if choice == "" {
 					color.Red("Unknown add type '%s'.", args[0])
-					color.Yellow("Try: password, totp, token, note, apikey, sshkey, wifi, recoverycodes, certificate, banking, document, govid, medicalrecord, traveldoc, contact, cloudcredentials, kubernetes, dockerregistry, sshconfig, cicdsecret, softwarelicense, legalcontract, audio, video, photo")
+					color.Yellow("Try: password, totp, token, note, apikey, sshkey, wifi, recoverycodes, certificate, banking, document, govid, medicalrecord, traveldoc, contact, identity, cloudcredentials, kubernetes, dockerregistry, sshconfig, cicdsecret, softwarelicense, legalcontract, audio, video, photo")
 					return
 				}
 			} else {
@@ -185,6 +187,7 @@ func main() {
 					fmt.Println("3. Government ID")
 					fmt.Println("4. Contact")
 					fmt.Println("5. Medical Record")
+					fmt.Println("6. Identity")
 					sub := promptLine("\nSelect item: ")
 					switch sub {
 					case "1":
@@ -197,6 +200,8 @@ func main() {
 						choice = "15"
 					case "5":
 						choice = "13"
+					case "6":
+						choice = "26"
 					}
 				case "2":
 					color.HiCyan("\n--- DEVELOPER & INFRASTRUCTURE ---")
@@ -483,6 +488,32 @@ func main() {
 				addr := promptLine("Address: ")
 				em := promptConfirm("Is Emergency Contact? (y/n): ", false)
 				if err := vault.AddContact(src.ContactEntry{Name: name, Phone: phone, Email: email, Address: addr, Emergency: em}); err != nil {
+					color.Red("Error: %v\n", err)
+					return
+				}
+			case "26":
+				e := src.IdentityEntry{Name: promptLine("Name (e.g. Home, Work): ")}
+				e.FirstName = promptLine("First name: ")
+				e.MiddleName = promptLine("Middle name: ")
+				e.LastName = promptLine("Last name: ")
+				e.Email = promptLine("Email: ")
+				e.Phone = promptLine("Phone: ")
+				e.Company = promptLine("Company: ")
+				e.JobTitle = promptLine("Job title: ")
+				e.Address1 = promptLine("Address line 1: ")
+				e.Address2 = promptLine("Address line 2: ")
+				e.City = promptLine("City: ")
+				e.State = promptLine("State or region: ")
+				e.PostalCode = promptLine("Postal code: ")
+				e.Country = promptLine("Country: ")
+				e.BirthDate = promptLine("Date of birth (YYYY-MM-DD, blank if none): ")
+				if e.BirthDate != "" {
+					if _, err := time.Parse("2006-01-02", e.BirthDate); err != nil {
+						color.Red("Date of birth must be a date like 1990-03-31.")
+						return
+					}
+				}
+				if err := vault.AddIdentity(e); err != nil {
 					color.Red("Error: %v\n", err)
 					return
 				}
@@ -1316,14 +1347,8 @@ func main() {
 				color.Red("Setup failed while creating vault directory '%s': %v", vaultDir, err)
 				return
 			}
-			policyDir := filepath.Join(vaultDir, "policies")
-			if err := os.MkdirAll(policyDir, 0750); err != nil {
-				color.Red("Setup failed while creating policies directory '%s': %v", policyDir, err)
-				return
-			}
 			color.Green("Project directories ready:")
 			fmt.Printf("- Vault: %s\n", vaultPath)
-			fmt.Printf("- Policies: %s\n", policyDir)
 			fmt.Println()
 
 			color.Yellow("[%d/%d] Vault initialization and unlock", step, totalSteps)
@@ -1493,111 +1518,6 @@ func main() {
 		},
 	}
 	setupCmd.Flags().Bool("non-interactive", false, "Run setup with defaults and skip optional prompts")
-	var policyCmd = &cobra.Command{
-		Use:   "policy",
-		Short: "Manage vault policies",
-	}
-
-	var policyLoadCmd = &cobra.Command{
-		Use:   "load [name]",
-		Short: "Load a policy by name from the policies directory",
-		Args:  cobra.ExactArgs(1),
-		Run: func(cmd *cobra.Command, args []string) {
-			masterPwd, vault, _, err := src_unlockVault()
-			if err != nil {
-				fmt.Println(err)
-				return
-			}
-			exitIfVaultNewer(vault)
-
-			policyDir := filepath.Join(filepath.Dir(vaultPath), "policies")
-			policies, err := src.LoadPolicies(policyDir)
-			if err != nil {
-				color.Red("Error loading policies: %v\n", err)
-				return
-			}
-
-			found := false
-			for _, p := range policies {
-				if p.Name == args[0] {
-					vault.ActivePolicy = p
-					found = true
-					break
-				}
-			}
-
-			if !found {
-				color.Yellow("Policy '%s' not found in %s\n", args[0], policyDir)
-				return
-			}
-
-			data, err := src.EncryptVault(vault, masterPwd)
-			if err != nil {
-				color.Red("Error encrypting vault: %v\n", err)
-				return
-			}
-
-			if err := src.SaveVault(vaultPath, data); err != nil {
-				color.Red("Error saving vault: %v\n", err)
-				return
-			}
-
-			color.Green("Policy '%s' loaded and active.\n", args[0])
-			src.LogAction("POLICY_LOADED", fmt.Sprintf("Policy: %s", args[0]))
-		},
-	}
-
-	var policyShowCmd = &cobra.Command{
-		Use:   "show",
-		Short: "Show the currently active policy",
-		Run: func(cmd *cobra.Command, args []string) {
-			_, vault, _, err := src_unlockVault()
-			if err != nil {
-				fmt.Println(err)
-				return
-			}
-
-			if vault.ActivePolicy.Name == "" {
-				fmt.Println("No active policy.")
-				return
-			}
-
-			color.Cyan("Active Policy: %s\n", vault.ActivePolicy.Name)
-			fmt.Printf("Min Password Length: %d\n", vault.ActivePolicy.PasswordPolicy.MinLength)
-			fmt.Printf("Require Uppercase: %v\n", vault.ActivePolicy.PasswordPolicy.RequireUpper)
-			fmt.Printf("Require Numbers: %v\n", vault.ActivePolicy.PasswordPolicy.RequireNumbers)
-			fmt.Printf("Require Symbols: %v\n", vault.ActivePolicy.PasswordPolicy.RequireSymbols)
-		},
-	}
-
-	var policyClearCmd = &cobra.Command{
-		Use:   "clear",
-		Short: "Clear the active policy (disable enforcement)",
-		Run: func(cmd *cobra.Command, args []string) {
-			masterPwd, vault, _, err := src_unlockVault()
-			if err != nil {
-				fmt.Println(err)
-				return
-			}
-			exitIfVaultNewer(vault)
-
-			vault.ActivePolicy = src.Policy{}
-			data, err := src.EncryptVault(vault, masterPwd)
-			if err != nil {
-				color.Red("Error encrypting vault: %v\n", err)
-				return
-			}
-
-			if err := src.SaveVault(vaultPath, data); err != nil {
-				color.Red("Error saving vault: %v\n", err)
-				return
-			}
-
-			color.Green("Policy cleared. Enforcement disabled.\n")
-			src.LogAction("POLICY_CLEARED", "Active policy removed")
-		},
-	}
-
 	var profileCmd = &cobra.Command{
 		Use:   "profile",
 		Short: "View and tune encryption profiles",
@@ -2026,38 +1946,6 @@ func main() {
 	}
 
 	spaceCmd.AddCommand(spaceSwitchCmd, spaceListCmd, spaceCreateCmd)
-	policyCmd.AddCommand(policyLoadCmd, policyShowCmd, policyClearCmd)
-	loadedCmd := &cobra.Command{
-		Use:   "loaded",
-		Short: "Show loaded policies",
-		Run: func(cmd *cobra.Command, args []string) {
-			fmt.Println("Loaded state")
-			fmt.Println("============")
-
-			fmt.Println("\n[policies]")
-			policyDir := filepath.Join(filepath.Dir(vaultPath), "policies")
-			policies, policyErr := src.LoadPolicies(policyDir)
-			if policyErr != nil {
-				fmt.Printf("error: %v\n", policyErr)
-			} else if len(policies) == 0 {
-				fmt.Printf("(none) dir=%s\n", policyDir)
-			} else {
-				names := make([]string, 0, len(policies))
-				for _, p := range policies {
-					label := strings.TrimSpace(p.Name)
-					if label == "" {
-						label = "(unnamed)"
-					}
-					names = append(names, label)
-				}
-				sort.Strings(names)
-				fmt.Printf("dir=%s\n", policyDir)
-				for _, name := range names {
-					fmt.Printf("- %s\n", name)
-				}
-			}
-		},
-	}
 	var cleanupCmd = &cobra.Command{
 		Use:   "cleanup",
 		Short: "Scan and clean up vault issues (deprecated fields, empty entries, expired items)",
@@ -2149,7 +2037,7 @@ func main() {
 	cleanupCmd.Flags().BoolP("yes", "y", false, "Auto-apply all fixes without prompting")
 	cleanupCmd.Flags().Bool("dry-run", false, "Scan only, don't make any changes")
 
-	rootCmd.AddCommand(addCmd, getCmd, genCmd, modeCmd, sessionCmd, cinfoCmd, logsCmd, lgitCmd, totpCmd, importCmd, exportCmd, infoCmd, policyCmd, spaceCmd, setupCmd, unlockCmd, lockCmd, profileCmd, compromiseCmd, authCmd, loadedCmd, cleanupCmd, injectcmd.BuildInjectCmd(src_unlockVault))
+	rootCmd.AddCommand(addCmd, getCmd, genCmd, modeCmd, sessionCmd, cinfoCmd, logsCmd, lgitCmd, totpCmd, importCmd, exportCmd, infoCmd, spaceCmd, setupCmd, unlockCmd, lockCmd, profileCmd, compromiseCmd, authCmd, cleanupCmd, injectcmd.BuildInjectCmd(src_unlockVault))
 	authCmd.AddCommand(authEmailCmd, authResetCmd, authChangeCmd, authRecoverCmd, authAlertsCmd, authLevelCmd, authQuorumSetupCmd, authQuorumRecoverCmd, authPasskeyCmd, authCodesCmd, authTouchIDCmd, newAuthLockoutCmd())
 	authPasskeyCmd.AddCommand(authPasskeyRegisterCmd, authPasskeyVerifyCmd, authPasskeyDisableCmd)
 	authCodesCmd.AddCommand(authCodesGenerateCmd, authCodesStatusCmd)
@@ -3645,6 +3533,8 @@ func resultTypeToHistoryCategory(resultType string) string {
 		return "TRAVEL"
 	case "Contact":
 		return "CONTACT"
+	case "Identity":
+		return "IDENTITY"
 	case "Cloud Credentials":
 		return "CLOUDCRED"
 	case "Kubernetes Secret":
@@ -3947,6 +3837,8 @@ func deleteEntryByResult(v *src.Vault, res src.SearchResult) bool {
 		return v.DeleteTravelDoc(res.Identifier)
 	case "Contact":
 		return v.DeleteContact(res.Identifier)
+	case "Identity":
+		return v.DeleteIdentity(res.Identifier)
 	case "Cloud Credentials":
 		return v.DeleteCloudCredential(res.Identifier)
 	case "Kubernetes Secret":

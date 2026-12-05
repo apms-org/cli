@@ -46,6 +46,18 @@ type MCPAddEntryArgs struct {
 	Email         string   `json:"email"`
 	Address       string   `json:"address"`
 	Emergency     bool     `json:"emergency"`
+	FirstName     string   `json:"first_name"`
+	MiddleName    string   `json:"middle_name"`
+	LastName      string   `json:"last_name"`
+	Company       string   `json:"company"`
+	JobTitle      string   `json:"job_title"`
+	Address1      string   `json:"address1"`
+	Address2      string   `json:"address2"`
+	City          string   `json:"city"`
+	State         string   `json:"state"`
+	PostalCode    string   `json:"postal_code"`
+	Country       string   `json:"country"`
+	BirthDate     string   `json:"birth_date"`
 	AccessKey     string   `json:"access_key"`
 	SecretKey     string   `json:"secret_key"`
 	Region        string   `json:"region"`
@@ -115,6 +127,8 @@ func ApplyMCPAddEntry(vault *Vault, args MCPAddEntryArgs) error {
 		opErr = vault.AddTravelDoc(TravelEntry{Label: args.Label, TicketNumber: args.TicketNumber, BookingCode: args.BookingCode, LoyaltyProgram: args.Loyalty})
 	case "contact":
 		opErr = vault.AddContact(ContactEntry{Name: args.Name, Phone: args.Phone, Email: args.Email, Address: args.Address, Emergency: args.Emergency})
+	case "identity":
+		opErr = vault.AddIdentity(IdentityEntry{Name: args.Name, FirstName: args.FirstName, MiddleName: args.MiddleName, LastName: args.LastName, Email: args.Email, Phone: args.Phone, Company: args.Company, JobTitle: args.JobTitle, Address1: args.Address1, Address2: args.Address2, City: args.City, State: args.State, PostalCode: args.PostalCode, Country: args.Country, BirthDate: args.BirthDate})
 	case "cloud":
 		opErr = vault.AddCloudCredential(CloudCredentialEntry{Label: args.Label, AccessKey: args.AccessKey, SecretKey: args.SecretKey, Region: args.Region, AccountID: args.AccountID, Role: args.Role, Expiration: args.Expiry})
 	case "k8s_secret":

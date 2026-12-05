@@ -183,3 +183,33 @@ func TestBridgeHostAndDomain(t *testing.T) {
 		t.Fatalf("fmtBytes wrong: %s %s %s", guiFmtBytes(1023), guiFmtBytes(2560), guiFmtBytes(1048576))
 	}
 }
+
+func TestBridgeFillIdentity(t *testing.T) {
+	s, pw := watchtowerTestServer(t)
+	if _, e := call(t, s, "vault.unlock", map[string]any{"password": pw}); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := call(t, s, "item.add", map[string]any{"type": "identity", "f": map[string]any{"name": "Home", "first_name": "Ada", "city": "London", "birth_date": "1990-12-10"}}); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := call(t, s, "item.add", map[string]any{"type": "note", "f": map[string]any{"name": "Memo", "content": "x"}}); e != nil {
+		t.Fatal(e)
+	}
+	b := &desktopBridge{s: s}
+	list, _ := bridgeItemsList(b, &bridgeCtx{})
+	ids := map[string]string{}
+	for _, it := range list["items"].([]map[string]any) {
+		ids[it["type"].(string)] = it["id"].(string)
+	}
+	res, err := bridgeFill(b, &bridgeCtx{body: json.RawMessage(`{"id":"` + ids["identity"] + `"}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := res["identity"].(map[string]string)
+	if f["first_name"] != "Ada" || f["city"] != "London" || f["birth_date"] != "1990-12-10" || f["last_name"] != "" {
+		t.Fatalf("identity fields: %v", f)
+	}
+	if _, err := bridgeFill(b, &bridgeCtx{body: json.RawMessage(`{"id":"` + ids["note"] + `"}`)}); err == nil {
+		t.Fatal("a note should not fill")
+	}
+}

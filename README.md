@@ -123,22 +123,6 @@ APM supports **25 structured secret types** with validated fields and type-speci
 | CSV | `pm import csv` | `pm export csv` |
 | TXT | `pm import txt` | `pm export txt` |
 
-**Policy Engine**
-```yaml
-name: corporate-standard
-password_policy:
-  min_length: 14
-  require_uppercase: true
-  require_numbers: true
-  require_symbols: true
-rotation_policy:
-  rotate_every_days: 90
-  notify_before_days: 14
-```
-```sh
-pm policy load ./policies/
-```
-
 **Team Edition (`pm-team`)**
 - RBAC with multiple roles
 - Departments with isolated encryption domains

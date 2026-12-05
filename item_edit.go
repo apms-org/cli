@@ -75,9 +75,9 @@ func (d *itemDraft) title() string {
 	return firstNonEmpty(strings.TrimSpace(toStr(d.f[d.ref.Spec.TitleKey])), d.kind.Label)
 }
 
-// save applies the draft the way the desktop app saves an edit, so the
-// password policy, favorites and version history behave the same. Passkeys are
-// not fields, so they go back on the login afterwards.
+// save applies the draft the way the desktop app saves an edit, so
+// favorites and version history behave the same. Passkeys are not fields, so
+// they go back on the login afterwards.
 func (d *itemDraft) save() (src.VaultItemRef, error) {
 	patch := map[string]any{}
 	for k := range d.changed {
@@ -555,7 +555,7 @@ func (d *itemDraft) promptField(t *editTerm, fd itemField) string {
 	}
 
 	switch fd.Kind {
-	case "password", "secret":
+	case "password", "secret", "secretDate":
 		t.say("Type the new %s. It stays hidden. %s.\n", strings.ToLower(fd.Label), keep)
 		in, ok := t.line("> ", true)
 		if !ok || in == "" {
@@ -563,6 +563,11 @@ func (d *itemDraft) promptField(t *editTerm, fd itemField) string {
 		}
 		if done, status := clear(in); done {
 			return status
+		}
+		if fd.Kind == "secretDate" {
+			if _, err := time.Parse("2006-01-02", in); err != nil {
+				return fd.Label + " must be a date like 1990-03-31."
+			}
 		}
 		if fd.Kind == "password" {
 			t.say("Type it again.\n")

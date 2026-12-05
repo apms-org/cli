@@ -501,6 +501,10 @@ func bwAddPasskey(it *TransferItem, f bwFido2) {
 	})
 }
 
+// bwIdentityExtraKeys are the identity fields Bitwarden has no slot for, by
+// the custom field name they travel under.
+var bwIdentityExtraKeys = map[string]string{"job title": "job_title", "date of birth": "birth_date"}
+
 func bwAddIdentity(set *TransferSet, x *bwItem, folder string, base func(typ, t string) TransferItem) int {
 	id := x.Identity
 	if id == nil {
@@ -508,34 +512,38 @@ func bwAddIdentity(set *TransferSet, x *bwItem, folder string, base func(typ, t 
 	}
 	title := x.Name.String()
 	full := strings.Join(strings.Fields(strings.Join([]string{id.FirstName.String(), id.MiddleName.String(), id.LastName.String()}, " ")), " ")
-	it := base("contact", title)
+	it := base("identity", title)
 	if it.Title == "" {
 		it.Title = full
 	}
-	it.Set("phone", id.Phone.String())
+	it.Set("first_name", id.FirstName.String())
+	it.Set("middle_name", id.MiddleName.String())
+	it.Set("last_name", id.LastName.String())
 	it.Set("email", id.Email.String())
-	lines := []string{}
-	for _, l := range []bwText{id.Address1, id.Address2, id.Address3} {
-		if s := l.String(); s != "" {
-			lines = append(lines, s)
-		}
-	}
-	cityLine := strings.Join(strings.Fields(strings.Join([]string{id.City.String(), id.State.String(), id.PostalCode.String()}, " ")), " ")
-	if cityLine != "" {
-		lines = append(lines, cityLine)
-	}
-	if c := id.Country.String(); c != "" {
-		lines = append(lines, c)
-	}
-	it.Set("address", strings.Join(lines, "\n"))
-	if full != "" && !strings.EqualFold(full, it.Title) {
-		it.Note("Full name", full)
-	}
+	it.Set("phone", id.Phone.String())
+	it.Set("company", id.Company.String())
+	it.Set("address1", id.Address1.String())
+	// APM has two address lines; Bitwarden's third joins the second.
+	it.Set("address2", joinNonEmpty(", ", id.Address2.String(), id.Address3.String()))
+	it.Set("city", id.City.String())
+	it.Set("state", id.State.String())
+	it.Set("postal_code", id.PostalCode.String())
+	it.Set("country", id.Country.String())
 	it.Note("Title", id.Title.String())
-	it.Note("Company", id.Company.String())
 	it.Note("Username", id.Username.String())
 	it.Note("", bwNotes(x))
-	bwCustomFields(&it, x)
+	// Bitwarden identities have no job title or birth date; APM exports them
+	// as custom fields, so take them back from there.
+	rest := *x
+	rest.Fields = nil
+	for _, f := range x.Fields {
+		if key := bwIdentityExtraKeys[strings.ToLower(strings.TrimSpace(f.Name.String()))]; key != "" && it.Get(key) == "" {
+			it.Set(key, f.Value.String())
+			continue
+		}
+		rest.Fields = append(rest.Fields, f)
+	}
+	bwCustomFields(&it, &rest)
 	idx := set.Add(it)
 	owner := full
 	if owner == "" {
@@ -925,6 +933,12 @@ type bwOutIdentity struct {
 	LicenseNumber  *string `json:"licenseNumber"`
 }
 
+type bwOutField struct {
+	Name  string `json:"name"`
+	Value string `json:"value"`
+	Type  int    `json:"type"`
+}
+
 type bwOutSSH struct {
 	PrivateKey     string `json:"privateKey"`
 	PublicKey      string `json:"publicKey"`
@@ -945,6 +959,7 @@ type bwOutItem struct {
 	Card            *bwOutCard     `json:"card,omitempty"`
 	Identity        *bwOutIdentity `json:"identity,omitempty"`
 	SSHKey          *bwOutSSH      `json:"sshKey,omitempty"`
+	Fields          []bwOutField   `json:"fields,omitempty"`
 	CollectionIDs   []string       `json:"collectionIds"`
 	PasswordHistory []bwHistory    `json:"passwordHistory"`
 	RevisionDate    string         `json:"revisionDate"`
@@ -1121,6 +1136,22 @@ func writeBitwardenExport(items []TransferItem, opt ExportOptions) ([]byte, erro
 			first, last := splitName(it.Title)
 			x.Identity = &bwOutIdentity{FirstName: strPtr(first), LastName: strPtr(last), Email: strPtr(it.Get("email")), Phone: strPtr(it.Get("phone")), Address1: strPtr(it.Get("address"))}
 			x.Notes = strPtr(otherFields(it, "email", "phone", "address"))
+			doc.Items = append(doc.Items, x)
+		case "identity":
+			x := newItem(it, 4)
+			x.Identity = &bwOutIdentity{FirstName: strPtr(it.Get("first_name")), MiddleName: strPtr(it.Get("middle_name")), LastName: strPtr(it.Get("last_name")),
+				Email: strPtr(it.Get("email")), Phone: strPtr(it.Get("phone")), Company: strPtr(it.Get("company")),
+				Address1: strPtr(it.Get("address1")), Address2: strPtr(it.Get("address2")), City: strPtr(it.Get("city")), State: strPtr(it.Get("state")),
+				PostalCode: strPtr(it.Get("postal_code")), Country: strPtr(it.Get("country"))}
+			// Bitwarden has no job title or birth date: they go in custom fields
+			// (hidden for the birth date), which the import reads back.
+			if v := it.Get("job_title"); v != "" {
+				x.Fields = append(x.Fields, bwOutField{Name: FieldLabel("identity", "job_title"), Value: v})
+			}
+			if v := it.Get("birth_date"); v != "" {
+				x.Fields = append(x.Fields, bwOutField{Name: FieldLabel("identity", "birth_date"), Value: v, Type: 1})
+			}
+			x.Notes = strPtr(otherFields(it, "first_name", "middle_name", "last_name", "email", "phone", "company", "job_title", "address1", "address2", "city", "state", "postal_code", "country", "birth_date"))
 			doc.Items = append(doc.Items, x)
 		case "ssh_key":
 			x := newItem(it, 5)

@@ -63,7 +63,6 @@ go build -o pm-team .
 - [Vault format](concepts/vault-format.md)
 - [Secret types](concepts/secret-types.md)
 - [Security profiles](concepts/security-profiles.md)
-- [Policy engine](concepts/policy-engine.md)
 - [Sessions](concepts/sessions.md)
 - [MCP](concepts/mcp.md)
 - [Recovery](concepts/recovery.md)
@@ -74,7 +73,6 @@ go build -o pm-team .
 - [Storage](reference/storage.md)
 - [Environment variables](reference/environment-variables.md)
 - [MCP tools](reference/mcp-tools.md)
-- [Policies](reference/policies.md)
 
 ### [Team](team/index.md)
 

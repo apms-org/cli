@@ -6,7 +6,6 @@ This section is the factual lookup layer for the current repo state.
 - [Storage reference](storage.md)
 - [Environment variables](environment-variables.md)
 - [MCP tools](mcp-tools.md)
-- [Policies](policies.md)
 
 ## Scope
 

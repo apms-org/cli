@@ -27,6 +27,7 @@ var bridgeTypeLabels = map[string]string{
 	"medical":     "Medical record",
 	"travel":      "Travel",
 	"contact":     "Contact",
+	"identity":    "Identity",
 	"recovery":    "Recovery codes",
 	"apikey":      "API key",
 	"token":       "Token",
@@ -51,6 +52,7 @@ var bridgeSecretKeys = map[string][]string{
 	"totp":        {"secret"},
 	"wifi":        {"password"},
 	"govid":       {"id_number"},
+	"identity":    {"birth_date"},
 	"travel":      {"booking_code"},
 	"recovery":    {"codes", "used"},
 	"apikey":      {"key"},
@@ -265,6 +267,8 @@ func bridgeSub(typeID string, f map[string]any) string {
 		return firstNonEmpty(g("ticket_number"), g("loyalty_program"))
 	case "contact":
 		return firstNonEmpty(g("email"), g("phone"))
+	case "identity":
+		return joinNonEmpty(" · ", joinNonEmpty(" ", g("first_name"), g("last_name")), g("city"))
 	case "recovery":
 		codes := len(bridgeList(f["codes"]))
 		used := len(bridgeList(f["used"]))
@@ -723,10 +727,22 @@ func bridgeFill(b *desktopBridge, c *bridgeCtx) (map[string]any, error) {
 	if !ok {
 		return nil, rpcErr("not_found", "That item no longer exists.")
 	}
-	if ref.Spec.ID != "password" {
-		return nil, rpcErr("not_login", "Only logins can be filled into a page.")
-	}
 	f := ix.fields[ref.ID]
+	if ref.Spec.ID == "identity" {
+		fields := map[string]string{}
+		for k, v := range f {
+			if s := bridgeValueString(v); s != "" {
+				fields[k] = s
+			}
+		}
+		if err := s.bridgeRecordAccess(ref); err != nil {
+			return nil, err
+		}
+		return map[string]any{"id": ref.ID, "identity": fields}, nil
+	}
+	if ref.Spec.ID != "password" {
+		return nil, rpcErr("not_login", "Only logins and identities can be filled into a page.")
+	}
 	var code any
 	if t, ok := ix.linkedTOTP(ref); ok {
 		now := time.Now()

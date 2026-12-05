@@ -111,7 +111,6 @@ type guardMarkState struct {
 type settingsFingerprint struct {
 	Alerts   bool   `json:"alerts"`
 	Profile  int    `json:"profile"`
-	Policy   string `json:"policy,omitempty"`
 	Recovery string `json:"recovery,omitempty"`
 	TouchID  bool   `json:"touch_id"`
 	Known    bool   `json:"known_touch_id,omitempty"`
@@ -573,7 +572,6 @@ func checkSettings(v *Vault, w *WatchtowerState, touchID *bool, now time.Time) [
 	cur := settingsFingerprint{
 		Alerts:   v.AlertsEnabled,
 		Profile:  profileRank(v),
-		Policy:   v.ActivePolicy.Name,
 		Recovery: recoveryFingerprint(v),
 	}
 	if touchID != nil {
@@ -593,9 +591,6 @@ func checkSettings(v *Vault, w *WatchtowerState, touchID *bool, now time.Time) [
 	}
 	if cur.Profile < prev.Profile {
 		risky("medium", "Encryption profile weakened", "The vault now uses a weaker key derivation profile.")
-	}
-	if prev.Policy != "" && cur.Policy == "" {
-		risky("medium", "Password policy removed", "The policy "+prev.Policy+" is no longer enforced.")
 	}
 	if prev.Recovery != cur.Recovery {
 		risky("high", "Account recovery changed", "Recovery codes, the recovery key, passkey or email changed. Anyone who controls recovery can reset your master password.")

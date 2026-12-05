@@ -465,7 +465,7 @@ func (p *cxfParser) item(x cxfItem, folder string) {
 		}
 	}
 
-	contact := -1
+	identity := -1
 	for _, c := range creds {
 		t := typeOf(c)
 		switch t {
@@ -544,28 +544,40 @@ func (p *cxfParser) item(x cxfItem, folder string) {
 			}
 			add(it)
 		case "address", "person-name":
-			if contact < 0 {
-				contact = add(NewTransferItem("contact", title))
+			if identity < 0 {
+				identity = add(NewTransferItem("identity", title))
 			}
-			ci := &set.Items[contact]
+			ii := &set.Items[identity]
 			if t == "address" {
-				parts := []string{}
-				for _, k := range []string{"streetAddress", "city", "territory", "postalCode", "country"} {
-					if v := c.str(k); v != "" {
-						parts = append(parts, v)
+				line1, line2, _ := strings.Cut(strings.TrimSpace(c.str("streetAddress")), "\n")
+				parts := [][2]string{{"address1", line1}, {"address2", line2}, {"city", c.str("city")}, {"state", c.str("territory")}, {"postal_code", c.str("postalCode")}, {"country", c.str("country")}}
+				if ii.Get("address1") != "" || ii.Get("city") != "" || ii.Get("postal_code") != "" {
+					// An identity holds one address: a second one is kept as a note.
+					other := []string{}
+					for _, p := range parts {
+						if v := strings.TrimSpace(p[1]); v != "" {
+							other = append(other, v)
+						}
+					}
+					ii.Note("Other address", strings.Join(other, ", "))
+				} else {
+					for _, p := range parts {
+						ii.Set(p[0], strings.TrimSpace(p[1]))
 					}
 				}
-				ci.Set("address", joinNotes(ci.Get("address"), strings.Join(parts, "\n")))
-				ci.Set("phone", c.str("tel"))
+				if ii.Get("phone") == "" {
+					ii.Set("phone", c.str("tel"))
+				} else {
+					ii.Note("Other phone", c.str("tel"))
+				}
 			} else {
-				parts := []string{}
-				for _, k := range []string{"title", "given", "given2", "surnamePrefix", "surname", "surname2", "generation", "credentials"} {
-					if v := c.str(k); v != "" {
-						parts = append(parts, v)
-					}
-				}
-				ci.Note("Full name", strings.Join(parts, " "))
-				ci.Note("Nickname", c.str("givenInformal"))
+				ii.Set("first_name", c.str("given"))
+				ii.Set("middle_name", c.str("given2"))
+				ii.Set("last_name", joinNonEmpty(" ", c.str("surnamePrefix"), c.str("surname"), c.str("surname2")))
+				ii.Note("Title", c.str("title"))
+				ii.Note("Generation", c.str("generation"))
+				ii.Note("Credentials", c.str("credentials"))
+				ii.Note("Nickname", c.str("givenInformal"))
 			}
 		case "file":
 			warns = append(warns, "Attached files are not part of a Credential Exchange file")
@@ -890,6 +902,12 @@ func writeCXF(items []TransferItem, opt ExportOptions) ([]byte, error) {
 		case "contact":
 			creds = append(creds, cxfCredential("address", map[string]any{"streetAddress": cxfString(it.Get("address")), "tel": cxfString(it.Get("phone"))}))
 			creds = append(creds, cxfCustomFields(it, "address", "phone"))
+		case "identity":
+			street := strings.TrimSpace(it.Get("address1") + "\n" + it.Get("address2"))
+			creds = append(creds, cxfCredential("person-name", map[string]any{"given": cxfString(it.Get("first_name")), "given2": cxfString(it.Get("middle_name")), "surname": cxfString(it.Get("last_name"))}))
+			creds = append(creds, cxfCredential("address", map[string]any{"streetAddress": cxfString(street), "city": cxfString(it.Get("city")), "territory": cxfString(it.Get("state")),
+				"postalCode": cxfString(it.Get("postal_code")), "country": cxfString(it.Get("country")), "tel": cxfString(it.Get("phone"))}))
+			creds = append(creds, cxfCustomFields(it, "first_name", "middle_name", "last_name", "address1", "address2", "city", "state", "postal_code", "country", "phone"))
 		default:
 			creds = append(creds, cxfCustomFields(it))
 		}

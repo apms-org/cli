@@ -108,7 +108,6 @@ When importing:
 
 - **Duplicate detection** — APM checks for existing entries with the same account name
 - **Space assignment** — Imported entries are placed in the currently active space
-- **Validation** — Entries are validated against any loaded password policies
 - **Audit logging** — Each import action is recorded in the audit log
 
 ---
@@ -129,6 +128,8 @@ When importing:
 
 1. Export from Bitwarden (JSON or CSV)
 2. Import: `pm import json bitwarden_export.json` or `pm import csv bitwarden_export.csv`
+
+Identities from a Bitwarden JSON export or a 1Password `.1pux` export import as Identity items, with each name, contact and address part in its own field. Exporting to Bitwarden writes them back as Bitwarden identities; the job title and date of birth go in custom fields named "Job title" and "Date of birth".
 
 ### From KeePass
 

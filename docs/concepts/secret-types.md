@@ -21,6 +21,7 @@ The personal `pm` vault currently supports 25 entry types. Every type carries an
 | Medical record | `label`, `insurance_id`, `prescriptions`, `allergies` |
 | Travel document | `label`, `ticket_number`, `booking_code`, `loyalty_program` |
 | Contact | `name`, `phone`, `email`, `address`, `emergency` |
+| Identity | `name`, `first_name`, `middle_name`, `last_name`, `email`, `phone`, `company`, `job_title`, `address1`, `address2`, `city`, `state`, `postal_code`, `country`, `birth_date` |
 | Cloud credential | `label`, `access_key`, `secret_key`, `region`, `account_id`, `role`, `expiration` |
 | Kubernetes secret | `name`, `cluster_url`, `namespace`, `expiration` |
 | Docker registry | `name`, `registry_url`, `username`, `token` |

@@ -189,6 +189,51 @@ func TestOnePassword1PUXSingleVaultNoFolder(t *testing.T) {
 	}
 }
 
+func TestOnePassword1PUXIdentity(t *testing.T) {
+	identity := map[string]any{"categoryUuid": "004", "overview": map[string]any{"title": "Home"}, "details": map[string]any{"sections": []any{
+		map[string]any{"name": "name", "title": "Identification", "fields": []any{
+			field("firstname", "first name", "string", "Ada"),
+			field("initial", "initial", "string", "K"),
+			field("lastname", "last name", "string", "Lovelace"),
+			field("birthdate", "birth date", "date", 1000000000),
+			field("company", "company", "string", "Engines"),
+			field("jobtitle", "job title", "string", "Analyst"),
+		}},
+		map[string]any{"name": "address", "title": "Address", "fields": []any{
+			field("address", "address", "address", map[string]any{"street": "1 Road\nFlat 2", "city": "London", "state": "Greater London", "zip": "N1 9GU", "country": "gb"}),
+			field("defphone", "default phone", "phone", "+44 20 7946 0000"),
+			field("cellphone", "mobile", "phone", "+44 7700 900000"),
+		}},
+		map[string]any{"name": "internet", "title": "Internet Details", "fields": []any{
+			field("email", "email", "email", map[string]any{"email_address": "ada@example.com"}),
+		}},
+	}}}
+	export := map[string]any{"accounts": []any{map[string]any{"vaults": []any{map[string]any{"attrs": map[string]any{"name": "Personal"}, "items": []any{identity}}}}}}
+	set, err := ParseTransfer("x.1pux", build1PUX(t, export, nil), "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	it := findTransfer(set, "identity", "Home")
+	if it == nil {
+		t.Fatalf("identity missing: %+v", set.Items)
+	}
+	want := map[string]string{"first_name": "Ada", "middle_name": "K", "last_name": "Lovelace", "email": "ada@example.com", "phone": "+44 20 7946 0000",
+		"company": "Engines", "job_title": "Analyst", "address1": "1 Road", "address2": "Flat 2", "city": "London", "state": "Greater London",
+		"postal_code": "N1 9GU", "country": "gb", "birth_date": "2001-09-09"}
+	for k, v := range want {
+		if got := it.Get(k); got != v {
+			t.Errorf("%s = %q, want %q", k, got, v)
+		}
+	}
+	if findTransfer(set, "contact", "Home") != nil {
+		t.Fatal("an identity must not import as a contact")
+	}
+	// The second phone has no field of its own: it is kept in a companion note.
+	if n := findTransfer(set, "note", "Home notes"); n == nil || !strings.Contains(n.Get("content"), "+44 7700 900000") {
+		t.Fatalf("leftover phone not kept: %+v", n)
+	}
+}
+
 func TestOnePasswordCSV(t *testing.T) {
 	csv := "Title,Url,Username,Password,OTPAuth,Favorite,Archived,Tags,Notes\n" +
 		"GitHub,https://github.com,octo,pw1,otpauth://totp/GitHub?secret=JBSWY3DPEHPK3PXP,true,false,dev;work,hello\n" +

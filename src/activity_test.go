@@ -246,13 +246,12 @@ func TestActivityRiskySettings(t *testing.T) {
 	withAudit(t, &logs)
 	sent := []string{}
 	activityAlert = func(v *Vault, n Notice) { sent = append(sent, fmt.Sprintf("%s:%d", n.Kind, n.Count)) }
-	v := &Vault{Profile: "hardened", AlertsEnabled: true, AlertEmail: "a@example.com", AnomalyDetectionEnabled: true, ActivePolicy: Policy{Name: "corp"}}
+	v := &Vault{Profile: "hardened", AlertsEnabled: true, AlertEmail: "a@example.com", AnomalyDetectionEnabled: true}
 	off := false
 	ScanActivity(v, &off)
 
 	v.AlertsEnabled = false
 	v.Profile = "standard"
-	v.ActivePolicy = Policy{}
 	v.RecoveryCodeHashes = [][]byte{[]byte("x")}
 	on := true
 	*clock = clock.Add(time.Minute)
@@ -265,7 +264,7 @@ func TestActivityRiskySettings(t *testing.T) {
 		titles = append(titles, e.Title)
 	}
 	joined := strings.Join(titles, "|")
-	for _, want := range []string{"Security alerts turned off", "Encryption profile weakened", "Password policy removed", "Account recovery changed", "Touch ID turned on"} {
+	for _, want := range []string{"Security alerts turned off", "Encryption profile weakened", "Account recovery changed", "Touch ID turned on"} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("missing %q in %v", want, titles)
 		}

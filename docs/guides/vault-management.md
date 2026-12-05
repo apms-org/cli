@@ -25,7 +25,7 @@ pm add    # This entry will be in the "Work" space
 
 ### Field Validation
 
-APM validates fields as you enter them. If you have a **password policy** loaded, new passwords are validated against the policy's requirements (minimum length, uppercase, numbers, symbols).
+APM validates fields as you enter them.
 
 ---
 

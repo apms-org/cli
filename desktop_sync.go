@@ -566,7 +566,6 @@ func (s *desktopServer) signInNew(ctx context.Context, email, password, name str
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return nil, err
 	}
-	_ = os.MkdirAll(filepath.Join(dir, "policies"), 0750)
 	data, err := src.EncryptVault(v, password)
 	if err != nil {
 		return nil, err

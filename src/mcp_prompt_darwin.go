@@ -189,6 +189,7 @@ var mcpPromptTypes = map[string]mcpPromptType{
 	"medical":       {"Medical record", "medical record", "heart-pulse"},
 	"travel":        {"Travel", "travel item", "plane"},
 	"contact":       {"Contact", "contact", "contact"},
+	"identity":      {"Identity", "identity", "user-round"},
 	"cloud":         {"Cloud credentials", "cloud credential", "cloud"},
 	"k8s_secret":    {"Kubernetes", "Kubernetes secret", "ship-wheel"},
 	"docker":        {"Docker registry", "Docker registry", "container"},

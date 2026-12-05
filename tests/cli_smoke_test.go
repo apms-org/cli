@@ -80,29 +80,6 @@ func TestCLISmoke_SetupAndProfileCurrent(t *testing.T) {
 	}
 }
 
-func TestCLISmoke_LoadedSections(t *testing.T) {
-	tempDir := t.TempDir()
-
-	exe := "pm"
-	if runtime.GOOS == "windows" {
-		exe += ".exe"
-	}
-	pmBinary := filepath.Join(tempDir, exe)
-	buildPMBinary(t, pmBinary)
-
-	vaultPath := filepath.Join(tempDir, "vault.dat")
-	loadedOut := runCommand(t, exec.Command(pmBinary, "--vault", vaultPath, "loaded"))
-
-	for _, section := range []string{"[policies]"} {
-		if !strings.Contains(loadedOut, section) {
-			t.Fatalf("expected %s in loaded output, got:\n%s", section, loadedOut)
-		}
-	}
-	if strings.Contains(loadedOut, "[plugins]") {
-		t.Fatalf("expected no [plugins] section in loaded output, got:\n%s", loadedOut)
-	}
-}
-
 func TestCLISmoke_PluginsRemoved(t *testing.T) {
 	tempDir := t.TempDir()
 
@@ -127,6 +104,25 @@ func TestCLISmoke_PluginsRemoved(t *testing.T) {
 	commandList, _, _ := strings.Cut(helpOut, "Flags:")
 	if strings.Contains(strings.ToLower(commandList), "plugin") {
 		t.Fatalf("expected no plugin commands in help, got:\n%s", helpOut)
+	}
+}
+
+func TestCLISmoke_PolicyRemoved(t *testing.T) {
+	tempDir := t.TempDir()
+
+	exe := "pm"
+	if runtime.GOOS == "windows" {
+		exe += ".exe"
+	}
+	pmBinary := filepath.Join(tempDir, exe)
+	buildPMBinary(t, pmBinary)
+
+	vaultPath := filepath.Join(tempDir, "vault.dat")
+	for _, cmd := range []string{"policy", "loaded"} {
+		out, _ := exec.Command(pmBinary, "--vault", vaultPath, cmd).CombinedOutput()
+		if !strings.Contains(string(out), `unknown command "`+cmd+`"`) {
+			t.Fatalf("expected unknown command error for pm %s, got:\n%s", cmd, string(out))
+		}
 	}
 }
 

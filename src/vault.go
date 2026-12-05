@@ -37,16 +37,26 @@ const CurrentVersion = 4
 // on the next open), so such vaults stay at 2 and older pm keeps editing them.
 // With an account, dropping ids, tombstones or the sync block would break
 // sync, so older pm opens the vault read-only.
-const VaultFormatRevision = 3
+// 4: Identity items. Stamped only while the vault holds one: an older pm
+// would drop them on save, so it opens such a vault read-only. A vault with
+// no identities keeps its lower revision.
+const VaultFormatRevision = 4
+
+// vaultRevisionWithSync is the revision stamped on a vault with an APM Sync
+// account and no identities.
+const vaultRevisionWithSync = 3
 
 // vaultRevisionWithoutSync is the revision stamped on a vault with no APM
-// Sync account.
+// Sync account and no identities.
 const vaultRevisionWithoutSync = 2
 
 // neededFormatRevision is the revision this vault's data needs.
 func (v *Vault) neededFormatRevision() int {
-	if v.Sync != nil {
+	switch {
+	case len(v.Identities) > 0:
 		return VaultFormatRevision
+	case v.Sync != nil:
+		return vaultRevisionWithSync
 	}
 	return vaultRevisionWithoutSync
 }
@@ -248,6 +258,32 @@ type ContactEntry struct {
 	Address   string `json:"address"`
 	Emergency bool   `json:"emergency"`
 	Space     string `json:"space,omitempty"`
+
+	// ID and UpdatedAt identify the item for APM Sync. See item_identity.go.
+	ID        string `json:"id,omitempty"`
+	UpdatedAt string `json:"updatedAt,omitempty"`
+}
+
+// IdentityEntry is one set of a person's details for filling address and
+// contact forms, such as "Home" or "Work". (Not to be confused with item
+// identity, the sync ids in item_identity.go.)
+type IdentityEntry struct {
+	Name       string `json:"name"`
+	FirstName  string `json:"first_name"`
+	MiddleName string `json:"middle_name"`
+	LastName   string `json:"last_name"`
+	Email      string `json:"email"`
+	Phone      string `json:"phone"`
+	Company    string `json:"company"`
+	JobTitle   string `json:"job_title"`
+	Address1   string `json:"address1"`
+	Address2   string `json:"address2"`
+	City       string `json:"city"`
+	State      string `json:"state"`
+	PostalCode string `json:"postal_code"`
+	Country    string `json:"country"`
+	BirthDate  string `json:"birth_date"`
+	Space      string `json:"space,omitempty"`
 
 	// ID and UpdatedAt identify the item for APM Sync. See item_identity.go.
 	ID        string `json:"id,omitempty"`
@@ -487,6 +523,7 @@ type Vault struct {
 	MedicalRecords             []MedicalRecordEntry   `json:"medical_records"`
 	TravelDocs                 []TravelEntry          `json:"travel_docs"`
 	Contacts                   []ContactEntry         `json:"contacts"`
+	Identities                 []IdentityEntry        `json:"identities,omitempty"`
 	CloudCredentialsItems      []CloudCredentialEntry `json:"cloud_credentials_items"`
 	K8sSecrets                 []K8sSecretEntry       `json:"k8s_secrets"`
 	DockerRegistries           []DockerRegistryEntry  `json:"docker_registries"`
@@ -503,7 +540,6 @@ type Vault struct {
 	AnomalyDetectionEnabled bool     `json:"anomaly_detection_enabled,omitempty"`
 	CurrentSpace            string   `json:"current_space,omitempty"`
 	Spaces                  []string `json:"spaces"`
-	ActivePolicy            Policy   `json:"active_policy,omitempty"`
 	NeedsRepair             bool     `json:"-"`
 
 	CurrentProfileParams   *CryptoProfile             `json:"-"`
@@ -1608,11 +1644,6 @@ func VerifyHistoryChain(v *Vault) []bool {
 }
 
 func (v *Vault) AddEntry(account, username, password string) error {
-	if v.ActivePolicy.PasswordPolicy.MinLength > 0 {
-		if err := v.ActivePolicy.PasswordPolicy.Validate(password); err != nil {
-			return err
-		}
-	}
 	for _, e := range v.Entries {
 		if e.Account == account && e.Space == v.CurrentSpace {
 			return errors.New("account already exists in this space")
@@ -2125,6 +2156,32 @@ func (v *Vault) DeleteContact(name string) bool {
 	return false
 }
 
+func (v *Vault) AddIdentity(e IdentityEntry) error {
+	e.Name = strings.TrimSpace(e.Name)
+	if e.Name == "" {
+		return fmt.Errorf("%w: a name is required", ErrItemInvalid)
+	}
+	spec, _ := ItemTypeByID("identity")
+	if v.titleTaken(spec, v.CurrentSpace, e.Name, -1) {
+		return ErrItemExists
+	}
+	e.Space = v.CurrentSpace
+	v.Identities = append(v.Identities, e)
+	v.logHistory("ADD", "IDENTITY", e.Name)
+	return nil
+}
+
+func (v *Vault) DeleteIdentity(name string) bool {
+	for i, e := range v.Identities {
+		if e.Name == name && (v.CurrentSpace == "" || e.Space == v.CurrentSpace) {
+			v.Identities = append(v.Identities[:i], v.Identities[i+1:]...)
+			v.logHistory("DEL", "IDENTITY", name)
+			return true
+		}
+	}
+	return false
+}
+
 func (v *Vault) AddCloudCredential(c CloudCredentialEntry) error {
 	c.Space = v.CurrentSpace
 	v.CloudCredentialsItems = append(v.CloudCredentialsItems, c)
@@ -2362,6 +2419,11 @@ func (v *Vault) SearchAll(query string) []SearchResult {
 	for _, e := range v.Contacts {
 		if matchSpace(e.Space) && (query == "" || strings.Contains(strings.ToLower(e.Name), query)) {
 			results = append(results, SearchResult{"Contact", e.Name, e, e.Space})
+		}
+	}
+	for _, e := range v.Identities {
+		if matchSpace(e.Space) && (query == "" || strings.Contains(strings.ToLower(e.Name), query)) {
+			results = append(results, SearchResult{"Identity", e.Name, e, e.Space})
 		}
 	}
 	for _, e := range v.CloudCredentialsItems {

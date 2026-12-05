@@ -542,6 +542,7 @@ func ServeMCP(opts MCPServeOptions, vaultPath string, transport mcp.Transport) e
 		addSection("Travel Documents", vault.TravelDocs, "Label")
 		addSection("Gov IDs", vault.GovIDs, "Name")
 		addSection("Contacts", vault.Contacts, "Name")
+		addSection("Identities", vault.Identities, "Name")
 		addSection("Cloud Credentials", vault.CloudCredentialsItems, "Label")
 		addSection("K8s Secrets", vault.K8sSecrets, "Name")
 		addSection("Docker Registries", vault.DockerRegistries, "Name")
@@ -617,6 +618,7 @@ func ServeMCP(opts MCPServeOptions, vaultPath string, transport mcp.Transport) e
 			searchIn(vault.TravelDocs, "Travel", "Label") ||
 			searchIn(vault.GovIDs, "Gov ID", "Name") ||
 			searchIn(vault.Contacts, "Contact", "Name") ||
+			searchIn(vault.Identities, "Identity", "Name") ||
 			searchIn(vault.CloudCredentialsItems, "Cloud", "Label") ||
 			searchIn(vault.K8sSecrets, "K8s Secret", "Name") ||
 			searchIn(vault.DockerRegistries, "Docker", "Name") ||
@@ -709,6 +711,7 @@ func ServeMCP(opts MCPServeOptions, vaultPath string, transport mcp.Transport) e
 		searchSlice(vault.TravelDocs, "Travel")
 		searchSlice(vault.Documents, "Document")
 		searchSlice(vault.Contacts, "Contact")
+		searchSlice(vault.Identities, "Identity")
 		searchSlice(vault.Tokens, "Token")
 		searchSlice(vault.AudioFiles, "Audio")
 		searchSlice(vault.VideoFiles, "Video")
@@ -803,7 +806,7 @@ func ServeMCP(opts MCPServeOptions, vaultPath string, transport mcp.Transport) e
 			"properties": map[string]any{
 				"type": map[string]any{"type": "string", "enum": []string{
 					"password", "totp", "token", "note", "api_key", "ssh_key", "wifi", "recovery_code", "certificate", "banking",
-					"document", "gov_id", "medical", "travel", "contact", "cloud", "k8s_secret", "docker", "ssh_config", "cicd",
+					"document", "gov_id", "medical", "travel", "contact", "identity", "cloud", "k8s_secret", "docker", "ssh_config", "cicd",
 					"license", "contract", "audio", "video", "photo",
 				}},
 				"name":          map[string]any{"type": "string"},
@@ -839,6 +842,18 @@ func ServeMCP(opts MCPServeOptions, vaultPath string, transport mcp.Transport) e
 				"email":         map[string]any{"type": "string"},
 				"address":       map[string]any{"type": "string"},
 				"emergency":     map[string]any{"type": "boolean"},
+				"first_name":    map[string]any{"type": "string", "description": "identity"},
+				"middle_name":   map[string]any{"type": "string", "description": "identity"},
+				"last_name":     map[string]any{"type": "string", "description": "identity"},
+				"company":       map[string]any{"type": "string", "description": "identity"},
+				"job_title":     map[string]any{"type": "string", "description": "identity"},
+				"address1":      map[string]any{"type": "string", "description": "identity: street and number"},
+				"address2":      map[string]any{"type": "string", "description": "identity: apartment, suite, floor"},
+				"city":          map[string]any{"type": "string", "description": "identity"},
+				"state":         map[string]any{"type": "string", "description": "identity: state, province or region"},
+				"postal_code":   map[string]any{"type": "string", "description": "identity"},
+				"country":       map[string]any{"type": "string", "description": "identity"},
+				"birth_date":    map[string]any{"type": "string", "description": "identity: YYYY-MM-DD"},
 				"access_key":    map[string]any{"type": "string"},
 				"secret_key":    map[string]any{"type": "string"},
 				"region":        map[string]any{"type": "string"},

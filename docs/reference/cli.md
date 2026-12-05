@@ -24,7 +24,7 @@ This reference reflects the command trees defined in the current source.
 - `pm export`
 - `pm export compare <file>`
 
-`pm add` currently supports 25 types. `pm get` is the main interactive search and management flow.
+`pm add` currently supports 26 types. `pm get` is the main interactive search and management flow.
 
 ### Import, export and compare
 
@@ -88,7 +88,7 @@ Ephemeral sessions can be bound to host, PID, and agent identity.
 - `pm auth codes generate`
 - `pm auth codes status`
 
-### Profiles, spaces, and policy
+### Profiles and spaces
 
 - `pm profile list`
 - `pm profile current`
@@ -98,9 +98,6 @@ Ephemeral sessions can be bound to host, PID, and agent identity.
 - `pm space create [name]`
 - `pm space switch [name]`
 - `pm space list`
-- `pm policy load [name]`
-- `pm policy show`
-- `pm policy clear`
 
 ### Browser extension
 
@@ -156,7 +153,6 @@ Stricter changes apply at once. Looser ones (resume, `--approve-with any`, a lon
 - `pm watchtower activity [--all] [--json]` and `pm watchtower activity ack <event-id> | --all`
 - `pm auth lockout [N|off]`
 - `pm audit`
-- `pm loaded`
 - `pm compromise`
 - `pm update`
 

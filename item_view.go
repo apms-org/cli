@@ -48,6 +48,7 @@ var itemKinds = map[string]itemKind{
 	"medical":     {"Medical record", []itemField{req("label", "Name", "text"), fld("insurance_id", "Insurance ID", "text"), fld("prescriptions", "Prescriptions", "multiline"), fld("allergies", "Allergies", "text")}},
 	"travel":      {"Travel", []itemField{req("label", "Name", "text"), fld("ticket_number", "Ticket number", "text"), fld("booking_code", "Booking code", "secret"), fld("loyalty_program", "Loyalty program", "text")}},
 	"contact":     {"Contact", []itemField{req("name", "Name", "text"), fld("phone", "Phone", "text"), fld("email", "Email", "text"), fld("address", "Address", "multiline"), fld("emergency", "Emergency contact", "bool")}},
+	"identity":    {"Identity", []itemField{req("name", "Name", "text"), fld("first_name", "First name", "text"), fld("middle_name", "Middle name", "text"), fld("last_name", "Last name", "text"), fld("email", "Email", "text"), fld("phone", "Phone", "text"), fld("company", "Company", "text"), fld("job_title", "Job title", "text"), fld("address1", "Address line 1", "text"), fld("address2", "Address line 2", "text"), fld("city", "City", "text"), fld("state", "State or region", "text"), fld("postal_code", "Postal code", "text"), fld("country", "Country", "text"), fld("birth_date", "Date of birth", "secretDate")}},
 	"recovery":    {"Recovery codes", []itemField{req("service", "Service", "text"), req("codes", "Codes", "codes")}},
 	"apikey":      {"API key", []itemField{req("name", "Name", "text"), fld("service", "Service", "text"), req("key", "Key", "secret")}},
 	"token":       {"Token", []itemField{req("name", "Name", "text"), req("token", "Token", "secret"), fld("type", "Kind", "text")}},
@@ -76,7 +77,7 @@ func kindOf(ref src.VaultItemRef) itemKind {
 
 func isSecretKind(kind string) bool {
 	switch kind {
-	case "password", "secret", "secretBlock", "codes":
+	case "password", "secret", "secretBlock", "secretDate", "codes":
 		return true
 	}
 	return false

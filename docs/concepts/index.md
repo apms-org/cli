@@ -48,14 +48,6 @@ Standard, Hardened, Paranoid, and Legacy profiles — their Argon2id parameters,
 
 <div class="apm-feature-card" markdown>
 
-### [Policy Engine](policy-engine.md)
-
-YAML-based password and rotation policies with classification levels and enforcement.
-
-</div>
-
-<div class="apm-feature-card" markdown>
-
 ### [Sessions](sessions.md)
 
 Shell-scoped sessions, ephemeral delegated sessions, and their security boundaries.

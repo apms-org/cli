@@ -103,8 +103,8 @@ func TestSyncVaultIsStampedWithSyncRevision(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if v.FormatRevision != VaultFormatRevision {
-		t.Fatalf("a vault with a sync account should be stamped %d, got %d", VaultFormatRevision, v.FormatRevision)
+	if v.FormatRevision != vaultRevisionWithSync {
+		t.Fatalf("a vault with a sync account should be stamped %d, got %d", vaultRevisionWithSync, v.FormatRevision)
 	}
 	out, err := DecryptVault(data, formatTestPassword, 1)
 	if err != nil {
@@ -117,5 +117,41 @@ func TestSyncVaultIsStampedWithSyncRevision(t *testing.T) {
 	out.Sync = nil
 	if _, err := EncryptVault(out, formatTestPassword); err != nil || out.FormatRevision != vaultRevisionWithoutSync {
 		t.Fatalf("signing out should drop back to revision %d, got %d (%v)", vaultRevisionWithoutSync, out.FormatRevision, err)
+	}
+}
+
+func TestIdentityVaultIsStampedWithIdentityRevision(t *testing.T) {
+	v := linkedTOTPVault(t)
+	if _, err := v.AddItem("identity", "", map[string]any{"name": "Home", "city": "London"}); err != nil {
+		t.Fatal(err)
+	}
+	data, err := EncryptVault(v, formatTestPassword)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v.FormatRevision != VaultFormatRevision {
+		t.Fatalf("a vault with an identity should be stamped %d, got %d", VaultFormatRevision, v.FormatRevision)
+	}
+	out, err := DecryptVault(data, formatTestPassword, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// An engine that only knows the sync revision opens it read-only, so it
+	// cannot save the vault and drop the identity.
+	if out.FormatRevision <= vaultRevisionWithSync {
+		t.Fatalf("older engines must see a newer vault, got %d", out.FormatRevision)
+	}
+	if len(out.Identities) != 1 || out.Identities[0].City != "London" {
+		t.Fatalf("identity not kept: %+v", out.Identities)
+	}
+	ref, ok := out.FindItem(ItemID("identity", "", "Home"))
+	if !ok {
+		t.Fatal("identity not found by id")
+	}
+	if _, err := out.RemoveItem(ref.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := EncryptVault(out, formatTestPassword); err != nil || out.FormatRevision != vaultRevisionWithoutSync {
+		t.Fatalf("removing the last identity should drop back to revision %d, got %d (%v)", vaultRevisionWithoutSync, out.FormatRevision, err)
 	}
 }
