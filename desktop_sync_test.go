@@ -174,7 +174,7 @@ func TestDesktopSyncFlow(t *testing.T) {
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	if src.VaultExists(filepath.Join(dir, "b", "vault.dat")) {
+	if src.VaultExists(filepath.Join(dir, "b", "vault.dat")) || src.HasCloudCache(filepath.Join(dir, "b", "vault.dat")) {
 		t.Fatal("the vault must not be written before approval")
 	}
 	devs := mustRPC(t, a, "devices.list", nil).(map[string]any)["devices"].([]map[string]any)
@@ -209,8 +209,10 @@ func TestDesktopSyncFlow(t *testing.T) {
 		}
 	}
 	b.mu.Unlock()
-	if !unlocked || !found || !src.VaultExists(filepath.Join(dir, "b", "vault.dat")) {
-		t.Fatalf("B should be unlocked with A's items on disk: unlocked=%v found=%v", unlocked, found)
+	// Every account is cloud-only: B keeps cloud.json and the offline copy.
+	bPath := filepath.Join(dir, "b", "vault.dat")
+	if !unlocked || !found || src.VaultExists(bPath) || !src.HasCloudPointer(bPath) || !src.HasCloudCache(bPath) {
+		t.Fatalf("B should be unlocked with A's items in its offline copy: unlocked=%v found=%v", unlocked, found)
 	}
 	if !bLog.has("account.changed") {
 		t.Fatal("signInNew should emit account.changed")
@@ -240,7 +242,7 @@ func TestDesktopSyncFlow(t *testing.T) {
 	case <-time.After(15 * time.Second):
 		t.Fatal("signOut did not cancel signInNew")
 	}
-	if r.err == nil || src.VaultExists(filepath.Join(dir, "c", "vault.dat")) {
+	if cPath := filepath.Join(dir, "c", "vault.dat"); r.err == nil || src.VaultExists(cPath) || src.HasCloudPointer(cPath) || src.HasCloudCache(cPath) {
 		t.Fatalf("cancelled signInNew should fail and leave no vault: %v", r.err)
 	}
 
@@ -251,16 +253,21 @@ func TestDesktopSyncFlow(t *testing.T) {
 		t.Fatalf("sign-in with another master password: %v", err)
 	}
 
-	// Sign-out keeps the vault.
+	// Sign-out on a cloud-only device erases its offline copy; the vault
+	// stays in APM Sync (B still has it).
+	aPath := filepath.Join(dir, "a", "vault.dat")
+	if src.VaultExists(aPath) || !src.HasCloudCache(aPath) {
+		t.Fatal("A should have moved to cloud-only after its first sync")
+	}
 	st = asStatus(t, mustRPC(t, a, "account.signOut", nil))
 	if st.SignedIn {
 		t.Fatal("still signed in after signOut")
 	}
 	a.mu.Lock()
-	n := len(a.vault.Entries)
+	aUnlocked := a.unlocked()
 	a.mu.Unlock()
-	if n != 1 {
-		t.Fatal("signOut must keep the vault")
+	if aUnlocked || src.HasCloudPointer(aPath) || src.HasCloudCache(aPath) || src.VaultExists(aPath) {
+		t.Fatal("signOut on a cloud-only device must lock and erase its copy")
 	}
 }
 
@@ -371,7 +378,7 @@ func TestDesktopSignInNewBesideExistingVault(t *testing.T) {
 	b.mu.Lock()
 	after := b.vaultPath
 	b.mu.Unlock()
-	if after != personal || src.VaultExists(during) {
+	if after != personal || src.VaultExists(during) || src.HasCloudPointer(during) {
 		t.Fatalf("cancel should go back to %s and leave nothing: now %s", personal, after)
 	}
 
@@ -404,8 +411,8 @@ func TestDesktopSignInNewBesideExistingVault(t *testing.T) {
 	if now, _ := os.ReadFile(personal); string(now) != string(before) {
 		t.Fatal("the personal vault must never be touched")
 	}
-	if !src.VaultExists(filepath.Join(bDir, "vault-2.dat")) {
-		t.Fatal("the new vault was not written")
+	if !src.HasCloudCache(filepath.Join(bDir, "vault-2.dat")) || src.HasCloudCache(personal) {
+		t.Fatal("the new vault's offline copy was not written beside it")
 	}
 
 	// The app's own flow: it switches the backend to the new file first,
@@ -427,7 +434,7 @@ func TestDesktopSignInNewBesideExistingVault(t *testing.T) {
 		time.Sleep(25 * time.Millisecond)
 	}
 	mustRPC(t, d, "link.redeem", map[string]any{"payload": link["payload"]})
-	if r = <-got; r.err != nil || r.res.(map[string]any)["path"] != own || !src.VaultExists(own) {
+	if r = <-got; r.err != nil || r.res.(map[string]any)["path"] != own || !src.HasCloudPointer(own) {
 		t.Fatalf("path = current, empty path: %v %v", r.err, r.res)
 	}
 	// And now that it exists, the same call is refused.
@@ -451,7 +458,7 @@ func TestDesktopSignInNewBesideExistingVault(t *testing.T) {
 		time.Sleep(25 * time.Millisecond)
 	}
 	mustRPC(t, c, "link.redeem", map[string]any{"payload": link["payload"]})
-	if r = <-got; r.err != nil || r.res.(map[string]any)["path"] != chosen || !src.VaultExists(chosen) {
+	if r = <-got; r.err != nil || r.res.(map[string]any)["path"] != chosen || !src.HasCloudCache(chosen) {
 		t.Fatalf("explicit path: %v %v", r.err, r.res)
 	}
 }

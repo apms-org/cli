@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -56,7 +57,29 @@ type fakeAccount struct {
 	links      map[string]time.Time
 	emailCodes map[string]string
 	subs       []*fakeSub
+	media      map[string]*fakeMedia
 }
+
+// fakeMedia is one Vault media object: its declared chunk sizes and the
+// chunks uploaded so far.
+type fakeMedia struct {
+	sizes     []int64
+	chunks    map[int][]byte
+	committed bool
+}
+
+// blobRef is what a presigned chunk URL token stands for.
+type blobRef struct {
+	user, id, method string
+	index            int
+}
+
+const (
+	// DefaultMediaQuota is the per-account media quota (api.DefaultMediaQuota).
+	DefaultMediaQuota = 500 << 20
+	maxMediaChunks    = 1024
+	maxMediaChunkSize = 4<<20 + 64
+)
 
 // Server is the fake. Its URL serves both Neon Auth (URL+"/auth") and the
 // API.
@@ -71,6 +94,8 @@ type Server struct {
 	TokenFor func(email string) string
 	// NoRemaining leaves "remaining" out of pulls, like servers before it.
 	NoRemaining bool
+	// MediaQuota is the per-account media quota in bytes.
+	MediaQuota int64
 
 	t        *testing.T
 	srv      *httptest.Server
@@ -80,12 +105,22 @@ type Server struct {
 	jwts     map[string]string    // jwt -> user id
 	accounts map[string]*fakeAccount
 	calls    int
+	blobs    map[string]blobRef // presigned URL token -> chunk
+	offline  bool
+}
+
+// SetOffline makes the fake drop every new connection, like a device with
+// no network.
+func (f *Server) SetOffline(off bool) {
+	f.mu.Lock()
+	f.offline = off
+	f.mu.Unlock()
 }
 
 // New starts the fake and points APM_AUTH_URL and APM_SYNC_URL at it for
 // the test.
 func New(t *testing.T) *Server {
-	f := &Server{t: t, users: map[string]*fakeUser{}, sessions: map[string]string{}, jwts: map[string]string{}, accounts: map[string]*fakeAccount{}, OTP: "123456"}
+	f := &Server{t: t, users: map[string]*fakeUser{}, sessions: map[string]string{}, jwts: map[string]string{}, accounts: map[string]*fakeAccount{}, OTP: "123456", MediaQuota: DefaultMediaQuota, blobs: map[string]blobRef{}}
 	f.srv = httptest.NewServer(http.HandlerFunc(f.serve))
 	f.URL = f.srv.URL
 	t.Cleanup(f.srv.Close)
@@ -132,10 +167,21 @@ func apiErr(w http.ResponseWriter, status int, code, msg string) {
 func (f *Server) serve(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	f.calls++
+	offline := f.offline
 	f.mu.Unlock()
 	_ = f.t
+	if offline {
+		if conn, _, err := w.(http.Hijacker).Hijack(); err == nil {
+			_ = conn.Close()
+		}
+		return
+	}
 	if strings.HasPrefix(r.URL.Path, "/auth/") {
 		f.serveAuth(w, r, strings.TrimPrefix(r.URL.Path, "/auth"))
+		return
+	}
+	if token, ok := strings.CutPrefix(r.URL.Path, "/v1/media-blob/"); ok {
+		f.serveBlob(w, r, token)
 		return
 	}
 	f.serveAPI(w, r)
@@ -602,6 +648,11 @@ func (f *Server) serveAPI(w http.ResponseWriter, r *http.Request) {
 			})
 		}
 		writeJSON(w, 200, map[string]any{"results": results, "cursor": acct.seq})
+	case strings.HasPrefix(path, "/v1/media"):
+		if !needApproved() {
+			return
+		}
+		f.serveMedia(w, r, acct, userID, path, in)
 	case r.Method == "DELETE" && path == "/v1/account":
 		if !needApproved() {
 			return
@@ -679,4 +730,169 @@ func (f *Server) StoredRecord(email, id string) *Record {
 		return nil
 	}
 	return f.accounts[u.id].records[id]
+}
+
+func (a *fakeAccount) mediaUsed() int64 {
+	var n int64
+	for _, m := range a.media {
+		for _, s := range m.sizes {
+			n += s
+		}
+	}
+	return n
+}
+
+func (f *Server) blobURL(user, id string, index int, method string) string {
+	token := randHex(16)
+	f.blobs[token] = blobRef{user: user, id: id, index: index, method: method}
+	return f.URL + "/v1/media-blob/" + token
+}
+
+// serveMedia is the media API (PROTOCOL.md, "Media"). f.mu is held.
+func (f *Server) serveMedia(w http.ResponseWriter, r *http.Request, acct *fakeAccount, userID, path string, in map[string]any) {
+	if acct.media == nil {
+		acct.media = map[string]*fakeMedia{}
+	}
+	expires := time.Now().Add(15 * time.Minute).UTC().Format(time.RFC3339)
+	rest := strings.TrimPrefix(path, "/v1/media")
+	id, action, _ := strings.Cut(strings.TrimPrefix(rest, "/"), "/")
+	switch {
+	case r.Method == "GET" && rest == "/usage":
+		writeJSON(w, 200, map[string]any{"used": acct.mediaUsed(), "quota": f.MediaQuota})
+	case r.Method == "POST" && rest == "":
+		raw, _ := in["chunkSizes"].([]any)
+		if len(raw) == 0 || len(raw) > maxMediaChunks {
+			apiErr(w, 400, "bad_request", "chunkSizes needs 1 to 1024 entries")
+			return
+		}
+		sizes := make([]int64, len(raw))
+		var total int64
+		for i, v := range raw {
+			n, _ := v.(float64)
+			if n < 1 || n > maxMediaChunkSize {
+				apiErr(w, 400, "bad_request", "bad chunk size")
+				return
+			}
+			sizes[i] = int64(n)
+			total += sizes[i]
+		}
+		if acct.mediaUsed()+total > f.MediaQuota {
+			apiErr(w, 413, "quota_exceeded", "This would go over the account's media quota.")
+			return
+		}
+		id := randHex(16)
+		acct.media[id] = &fakeMedia{sizes: sizes, chunks: map[int][]byte{}}
+		uploads := make([]map[string]any, len(sizes))
+		for i, n := range sizes {
+			uploads[i] = map[string]any{"index": i, "method": "PUT", "url": f.blobURL(userID, id, i, "PUT"), "size": n}
+		}
+		writeJSON(w, 201, map[string]any{"id": id, "uploads": uploads, "expiresAt": expires})
+	case r.Method == "POST" && action == "commit":
+		m := acct.media[id]
+		if m == nil {
+			apiErr(w, 404, "not_found", "no such media")
+			return
+		}
+		for i, n := range m.sizes {
+			if int64(len(m.chunks[i])) != n {
+				apiErr(w, 409, "media_incomplete", "A chunk is missing.")
+				return
+			}
+		}
+		m.committed = true
+		w.WriteHeader(204)
+	case r.Method == "GET" && action == "chunks":
+		m := acct.media[id]
+		if m == nil {
+			apiErr(w, 404, "not_found", "no such media")
+			return
+		}
+		if !m.committed {
+			apiErr(w, 409, "media_not_committed", "Not committed.")
+			return
+		}
+		from, to := 0, len(m.sizes)-1
+		if v := r.URL.Query().Get("from"); v != "" {
+			from, _ = strconv.Atoi(v)
+		}
+		if v := r.URL.Query().Get("to"); v != "" {
+			to, _ = strconv.Atoi(v)
+		}
+		if from < 0 || from > to || to >= len(m.sizes) {
+			apiErr(w, 400, "bad_request", "bad range")
+			return
+		}
+		chunks := []map[string]any{}
+		for i := from; i <= to; i++ {
+			chunks = append(chunks, map[string]any{"index": i, "method": "GET", "url": f.blobURL(userID, id, i, "GET"), "size": m.sizes[i]})
+		}
+		writeJSON(w, 200, map[string]any{"id": id, "chunks": chunks, "total": len(m.sizes), "expiresAt": expires})
+	case r.Method == "DELETE" && id != "" && action == "":
+		delete(acct.media, id)
+		w.WriteHeader(204)
+	default:
+		apiErr(w, 404, "not_found", fmt.Sprintf("%s %s", r.Method, path))
+	}
+}
+
+// serveBlob is a presigned chunk URL: no auth headers.
+func (f *Server) serveBlob(w http.ResponseWriter, r *http.Request, token string) {
+	var body []byte
+	if r.Method == "PUT" {
+		body, _ = io.ReadAll(r.Body)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	ref, ok := f.blobs[token]
+	if !ok || ref.method != r.Method {
+		apiErr(w, 403, "unauthorized", "bad media URL")
+		return
+	}
+	var m *fakeMedia
+	if acct := f.accounts[ref.user]; acct != nil {
+		m = acct.media[ref.id]
+	}
+	if m == nil {
+		apiErr(w, 404, "not_found", "no such media")
+		return
+	}
+	if r.Method == "PUT" {
+		if int64(len(body)) != m.sizes[ref.index] {
+			apiErr(w, 400, "bad_request", "wrong chunk size")
+			return
+		}
+		m.chunks[ref.index] = body
+		w.WriteHeader(200)
+		return
+	}
+	data, ok := m.chunks[ref.index]
+	if !ok {
+		apiErr(w, 404, "not_found", "no such chunk")
+		return
+	}
+	w.Header().Set("Content-Type", "application/octet-stream")
+	_, _ = w.Write(data)
+}
+
+// MediaObjects is how many media objects the account of email holds.
+func (f *Server) MediaObjects(email string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	u := f.users[normalizeEmail(email)]
+	if u == nil || f.accounts[u.id] == nil {
+		return 0
+	}
+	return len(f.accounts[u.id].media)
+}
+
+// MediaChunk is the stored ciphertext of chunk index of a media object, or
+// nil; tests change it to check tamper detection.
+func (f *Server) MediaChunk(email, id string, index int) []byte {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	u := f.users[normalizeEmail(email)]
+	if u == nil || f.accounts[u.id] == nil || f.accounts[u.id].media[id] == nil {
+		return nil
+	}
+	return f.accounts[u.id].media[id].chunks[index]
 }

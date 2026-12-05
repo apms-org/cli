@@ -40,7 +40,14 @@ const CurrentVersion = 4
 // 4: Identity items. Stamped only while the vault holds one: an older pm
 // would drop them on save, so it opens such a vault read-only. A vault with
 // no identities keeps its lower revision.
-const VaultFormatRevision = 4
+// 5: Vault media: per-file passwords, object storage refs and the Vault
+// lock. Stamped only while the vault uses one: an older pm would drop them
+// and leave the file unreadable.
+const VaultFormatRevision = 5
+
+// vaultRevisionWithIdentities is the revision stamped on a vault with
+// identities and no media that needs revision 5.
+const vaultRevisionWithIdentities = 4
 
 // vaultRevisionWithSync is the revision stamped on a vault with an APM Sync
 // account and no identities.
@@ -53,8 +60,10 @@ const vaultRevisionWithoutSync = 2
 // neededFormatRevision is the revision this vault's data needs.
 func (v *Vault) neededFormatRevision() int {
 	switch {
-	case len(v.Identities) > 0:
+	case v.usesMediaFormat():
 		return VaultFormatRevision
+	case len(v.Identities) > 0:
+		return vaultRevisionWithIdentities
 	case v.Sync != nil:
 		return vaultRevisionWithSync
 	}
@@ -467,7 +476,13 @@ type RecoveryData struct {
 	LockoutAfter int `json:"lockout_after,omitempty"`
 }
 
-type AudioEntry struct {
+// MediaEntry is a photo, video or audio file. AudioEntry, VideoEntry and
+// PhotoEntry share its layout, so a pointer to one converts to *MediaEntry.
+//
+// Content holds the bytes inline (a vault without an account): plaintext, or
+// the media chunk format when the file has its own password (Lock). With an
+// account the bytes live in object storage (Remote) and Content is empty.
+type MediaEntry struct {
 	Name     string `json:"name"`
 	FileName string `json:"file_name"`
 	Content  []byte `json:"content"`
@@ -476,29 +491,20 @@ type AudioEntry struct {
 	// ID and UpdatedAt identify the item for APM Sync. See item_identity.go.
 	ID        string `json:"id,omitempty"`
 	UpdatedAt string `json:"updatedAt,omitempty"`
+
+	Mime    string    `json:"mime,omitempty"`
+	Size    int64     `json:"size,omitempty"`  // plaintext bytes
+	Thumb   []byte    `json:"thumb,omitempty"` // small JPEG, absent when locked
+	AddedAt string    `json:"addedAt,omitempty"`
+	Remote  *MediaRef `json:"remote,omitempty"`
+	Lock    *FileLock `json:"lock,omitempty"`
 }
 
-type VideoEntry struct {
-	Name     string `json:"name"`
-	FileName string `json:"file_name"`
-	Content  []byte `json:"content"`
-	Space    string `json:"space,omitempty"`
+type AudioEntry MediaEntry
 
-	// ID and UpdatedAt identify the item for APM Sync. See item_identity.go.
-	ID        string `json:"id,omitempty"`
-	UpdatedAt string `json:"updatedAt,omitempty"`
-}
+type VideoEntry MediaEntry
 
-type PhotoEntry struct {
-	Name     string `json:"name"`
-	FileName string `json:"file_name"`
-	Content  []byte `json:"content"`
-	Space    string `json:"space,omitempty"`
-
-	// ID and UpdatedAt identify the item for APM Sync. See item_identity.go.
-	ID        string `json:"id,omitempty"`
-	UpdatedAt string `json:"updatedAt,omitempty"`
-}
+type PhotoEntry MediaEntry
 
 type Vault struct {
 	Salt                       []byte                 `json:"salt"`
@@ -574,6 +580,10 @@ type Vault struct {
 	// Sync is this device's APM Sync account and state. It stays on the
 	// device: it is never part of a sync record.
 	Sync *SyncState `json:"sync,omitempty"`
+
+	// MediaLock is the Vault (media) gate. It travels with the space list
+	// record, so every device on an account shares it.
+	MediaLock *MediaLock `json:"media_lock,omitempty"`
 
 	// identity is the item hashes as of the last load or save, used to stamp
 	// updatedAt and find deletes. See item_identity.go.

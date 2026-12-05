@@ -2,6 +2,7 @@ package apm
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -20,9 +21,65 @@ type CloudPointer struct {
 	VaultName  string `json:"vaultName,omitempty"`
 }
 
+// cloudSidecar is a cloud-only file next to vaultPath: name itself for
+// vault.dat, or "<vault name>.<name>" for a vault with another name, so two
+// vaults in one folder keep their own.
+func cloudSidecar(vaultPath, name string) string {
+	dir, base := filepath.Split(vaultPath)
+	if stem := strings.TrimSuffix(base, filepath.Ext(base)); stem != "vault" && stem != "" {
+		name = stem + "." + name
+	}
+	return filepath.Join(dir, name)
+}
+
+// CloudCachePath returns the offline copy of a cloud-only vault next to
+// vaultPath (cloud-cache.dat): the vault.dat format, written after every
+// sync and save, with no media bytes.
+func CloudCachePath(vaultPath string) string {
+	return cloudSidecar(vaultPath, "cloud-cache.dat")
+}
+
+// HasCloudCache reports whether an offline copy exists next to vaultPath.
+func HasCloudCache(vaultPath string) bool {
+	_, err := os.Stat(CloudCachePath(vaultPath))
+	return err == nil
+}
+
+// WriteCloudCache writes the offline copy atomically.
+func WriteCloudCache(vaultPath string, data []byte) error {
+	if len(data) == 0 {
+		return errors.New("refusing to write an empty vault")
+	}
+	path := CloudCachePath(vaultPath)
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		return err
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, data, 0600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+
+// RemoveCloudFiles removes cloud.json and the offline copy (sign-out, remote
+// wipe, a revoked device, a deleted account).
+func RemoveCloudFiles(vaultPath string) {
+	_ = RemoveCloudPointer(vaultPath)
+	_ = os.Remove(CloudCachePath(vaultPath))
+}
+
+// ResolveVaultPath is the file a vault lives in: vaultPath, or the offline
+// copy on a cloud-only device that has no vault.dat.
+func ResolveVaultPath(vaultPath string) string {
+	if !VaultExists(vaultPath) && HasCloudPointer(vaultPath) && HasCloudCache(vaultPath) {
+		return CloudCachePath(vaultPath)
+	}
+	return vaultPath
+}
+
 // CloudPointerPath returns the path to cloud.json next to vaultPath.
 func CloudPointerPath(vaultPath string) string {
-	return filepath.Join(filepath.Dir(vaultPath), "cloud.json")
+	return cloudSidecar(vaultPath, "cloud.json")
 }
 
 // LoadCloudPointer reads cloud.json next to vaultPath. It returns (nil, false)

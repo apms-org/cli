@@ -50,6 +50,9 @@ type SyncRecordPlain struct {
 	Trash     *SyncRecordTrash `json:"trash,omitempty"`
 	Domain    string           `json:"domain,omitempty"`
 	History   []ItemVersion    `json:"history,omitempty"`
+	// MediaLock rides on the space list record: the Vault gate. Absent
+	// means the sender doesn't know it (an older pm), not "no lock".
+	MediaLock *MediaLock `json:"mediaLock,omitempty"`
 }
 
 // SyncRecordTrash is an item's Trash state.
@@ -116,7 +119,7 @@ func (v *Vault) slotRecord(slot itemSlot) localRecord {
 }
 
 func (v *Vault) spacesRecord() localRecord {
-	p := &SyncRecordPlain{V: 1, Kind: recordKindSpaces, Spaces: append([]string(nil), v.Spaces...), UpdatedAt: v.SpacesUpdatedAt}
+	p := &SyncRecordPlain{V: 1, Kind: recordKindSpaces, Spaces: append([]string(nil), v.Spaces...), UpdatedAt: v.SpacesUpdatedAt, MediaLock: v.MediaLock}
 	return localRecord{ID: SpacesRecordID, Plain: p, Hash: hashRecordPlain(p), UpdatedAt: parseSyncTime(p.UpdatedAt)}
 }
 
@@ -398,8 +401,11 @@ func (v *Vault) applyRemoteSpaces(p *SyncRecordPlain) {
 	for _, slot := range v.itemSlots() {
 		v.ensureSpaceListed(elemString(slot.Elem, "Space"))
 	}
+	if p.MediaLock != nil {
+		v.MediaLock = p.MediaLock
+	}
 	v.SpacesUpdatedAt = p.UpdatedAt
-	v.baseline().spaces = spacesHash(v.Spaces)
+	v.baseline().spaces = v.spacesStateHash()
 }
 
 // pushItemHistory saves a losing version of an item into the item's history.
@@ -525,7 +531,7 @@ func (v *Vault) mergeRemoteRecord(r RemoteRecord) (mergeOutcome, error) {
 	if localChanged && r.ID == SpacesRecordID && !r.Deleted {
 		// Both sides changed the space list: keep every space from both, so
 		// a space is never lost. The union goes up on the next push.
-		union := &SyncRecordPlain{V: 1, Kind: recordKindSpaces, Spaces: append(append([]string(nil), r.Plain.Spaces...), v.Spaces...), UpdatedAt: syncTimestamp(laterOf(r.time(), local.UpdatedAt))}
+		union := &SyncRecordPlain{V: 1, Kind: recordKindSpaces, Spaces: append(append([]string(nil), r.Plain.Spaces...), v.Spaces...), UpdatedAt: syncTimestamp(laterOf(r.time(), local.UpdatedAt)), MediaLock: v.MediaLock}
 		v.applyRemoteSpaces(union)
 		v.Sync.setRecord(r.ID, SyncRecordState{Seq: r.Seq, Hash: st.Hash})
 		return mergeOutcome{Applied: true, Conflict: true}, nil

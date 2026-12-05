@@ -171,21 +171,22 @@ func headerRecoveryView(rec src.RecoveryData, ok bool) map[string]any {
 func hVaultStatus(s *desktopServer, p json.RawMessage) (any, error) {
 	exists := src.VaultExists(s.vaultPath)
 	cloudPtr, hasCloud := src.LoadCloudPointer(s.vaultPath)
-	cloudOnly := (!exists && hasCloud) || (s.unlocked() && s.isCloudOnly())
+	cloudOnly := (!exists && hasCloud) || (s.unlocked() && s.cloudConverted())
 	res := map[string]any{
-		"exists":     exists || cloudOnly,
-		"cloudOnly":  cloudOnly,
-		"unlocked":   s.unlocked(),
-		"readonly":   s.unlocked() && s.isReadonly(),
-		"path":       s.vaultPath,
-		"touchId":    map[string]any{"available": s.touchIDAvailable(), "configured": s.touchIDConfigured()},
-		"cliSession": false,
-		"failures":   0,
-		"cooldown":   0,
-		"recovery":   headerRecoveryView(src.RecoveryData{}, false),
-		"profile":    nil,
-		"size":       int64(0),
-		"modified":   int64(0),
+		"exists":      exists || cloudOnly,
+		"cloudOnly":   cloudOnly,
+		"offlineCopy": hasCloud && src.HasCloudCache(s.vaultPath),
+		"unlocked":    s.unlocked(),
+		"readonly":    s.unlocked() && s.isReadonly(),
+		"path":        s.vaultPath,
+		"touchId":     map[string]any{"available": s.touchIDAvailable(), "configured": s.touchIDConfigured()},
+		"cliSession":  false,
+		"failures":    0,
+		"cooldown":    0,
+		"recovery":    headerRecoveryView(src.RecoveryData{}, false),
+		"profile":     nil,
+		"size":        int64(0),
+		"modified":    int64(0),
 	}
 	if cloudOnly {
 		if s.unlocked() && s.vault.Sync != nil {
@@ -203,17 +204,18 @@ func hVaultStatus(s *desktopServer, p json.RawMessage) (any, error) {
 	// The revision lives inside the encrypted payload, so it is only known
 	// once the vault is unlocked; while locked newerFormat stays false.
 	s.formatView(res)
-	if !exists {
+	path := s.storagePath()
+	if !src.VaultExists(path) {
 		return res, nil
 	}
 	if sess, err := src.PeekSession(); err == nil && sess != nil {
 		res["cliSession"] = true
 	}
-	if st, err := os.Stat(s.vaultPath); err == nil {
+	if st, err := os.Stat(path); err == nil {
 		res["size"] = st.Size()
 		res["modified"] = ms(st.ModTime())
 	}
-	data, err := src.LoadVault(s.vaultPath)
+	data, err := src.LoadVault(path)
 	if err == nil {
 		if prof, _, perr := src.GetVaultParams(data); perr == nil {
 			res["profile"] = profileView(prof)
@@ -229,6 +231,14 @@ func (s *desktopServer) finishUnlock(password string, v *src.Vault, via string, 
 	s.vault = v
 	s.password = password
 	s.rec = nil
+	s.media.Reset()
+	// A vault signed in before every account was cloud-only converts now:
+	// its media goes to object storage and vault.dat makes way for cloud.json
+	// and the offline copy after the next sync (onCloudSynced).
+	if v.Sync.SignedIn() && !v.Sync.CloudOnly && !v.IsNewerFormat() && !s.isReadonly() {
+		v.Sync.CloudOnly = true
+		v.Sync.Notice = cloudConvertedNotice
+	}
 	touch := s.touchIDConfigured()
 	src.RecordUnlockActivity(v, src.UnlockActivity{Source: s.unlockSource, Via: via, FailedSince: failed, TouchID: &touch})
 	// A vault from a newer pm opens read-only and is never written here. The
@@ -240,7 +250,7 @@ func (s *desktopServer) finishUnlock(password string, v *src.Vault, via string, 
 			_ = s.saveQuiet()
 		}
 	}
-	if data, err := os.ReadFile(s.vaultPath); err == nil {
+	if data, err := os.ReadFile(s.storagePath()); err == nil {
 		s.lastWriteHash = sha256Hex(data)
 	}
 	if createSession {
@@ -265,7 +275,8 @@ func (s *desktopServer) finishUnlock(password string, v *src.Vault, via string, 
 func (s *desktopServer) guardAttempt() error {
 	if !src.VaultExists(s.vaultPath) {
 		if src.HasCloudPointer(s.vaultPath) {
-			return guardRPCError(src.CheckUnlockAllowed(nil))
+			data, _ := os.ReadFile(src.CloudCachePath(s.vaultPath))
+			return guardRPCError(src.CheckUnlockAllowed(data))
 		}
 		return rpcErr("no_vault", "No vault found at "+s.vaultPath+".")
 	}
@@ -384,6 +395,9 @@ func (s *desktopServer) unlockWithTouchID(reason string, inline bool) (any, erro
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if !src.VaultExists(s.vaultPath) && src.HasCloudPointer(s.vaultPath) {
+		return s.unlockCloudWithPassword(pass)
+	}
 	data, err := src.LoadVault(s.vaultPath)
 	if err != nil {
 		return nil, err
@@ -396,14 +410,15 @@ func (s *desktopServer) unlockWithTouchID(reason string, inline bool) (any, erro
 }
 
 func hVaultUnlockSession(s *desktopServer, p json.RawMessage) (any, error) {
-	if !src.VaultExists(s.vaultPath) {
+	path := s.storagePath()
+	if !src.VaultExists(path) {
 		return nil, rpcErr("no_vault", "No vault found at "+s.vaultPath+".")
 	}
 	sess, err := src.GetSession()
 	if err != nil || sess == nil {
 		return nil, rpcErr("locked", "There is no active CLI session.")
 	}
-	data, err := src.LoadVault(s.vaultPath)
+	data, err := src.LoadVault(path)
 	if err != nil {
 		return nil, err
 	}
@@ -627,7 +642,8 @@ func hVaultDestroy(s *desktopServer, p json.RawMessage) (any, error) {
 	if !strings.EqualFold(c, s.vaultName()) && c != "DESTROY" {
 		return nil, rpcErr("invalid", "Type the vault name to confirm.")
 	}
-	if f, err := os.OpenFile(s.vaultPath, os.O_WRONLY, 0); err == nil {
+	path := s.storagePath()
+	if f, err := os.OpenFile(path, os.O_WRONLY, 0); err == nil {
 		if st, serr := f.Stat(); serr == nil {
 			junk := make([]byte, st.Size())
 			_, _ = rand.Read(junk)
@@ -636,8 +652,11 @@ func hVaultDestroy(s *desktopServer, p json.RawMessage) (any, error) {
 		f.Close()
 	}
 	s.lastWriteHash = ""
-	if err := os.Remove(s.vaultPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
+	}
+	if path != s.vaultPath {
+		src.RemoveCloudFiles(s.vaultPath)
 	}
 	removed, _ := src.PurgeLGitForVault(s.vaultPath)
 	if list, err := src.ListEphemeralSessions(); err == nil {
@@ -798,7 +817,7 @@ func hVaultBackup(s *desktopServer, p json.RawMessage) (any, error) {
 	if strings.TrimSpace(in.Path) == "" {
 		return nil, rpcErr("invalid", "Choose where to save the backup.")
 	}
-	data, err := os.ReadFile(s.vaultPath)
+	data, err := os.ReadFile(s.storagePath())
 	if err != nil {
 		return nil, err
 	}
@@ -1003,6 +1022,9 @@ func hItemDuplicate(s *desktopServer, p json.RawMessage) (any, error) {
 		return nil, rpcErr("not_found", "That item no longer exists.")
 	}
 	f := s.vault.ItemRecordFields(ref)
+	if file, ok := f["file"].(map[string]any); ok && (file["remote"] == true || file["locked"] == true) {
+		return nil, rpcErr("unsupported", "Files in the Vault that are stored in APM Sync or have their own password can't be duplicated.")
+	}
 	if ref.Spec.Media {
 		name, content, _ := s.vault.ItemFileContent(ref)
 		f["file"] = map[string]any{"name": name, "data": base64.StdEncoding.EncodeToString(content)}
@@ -1167,10 +1189,13 @@ func hItemRestore(s *desktopServer, p json.RawMessage) (any, error) {
 func (s *desktopServer) purgeTrash(ids map[string]bool, all bool) int {
 	d := s.desktop()
 	kept := d.Trash[:0:0]
+	var purged []src.TrashedItem
 	n := 0
+	defer func() { s.deleteRemoteMediaLater(src.RemoteMediaIDs(purged)) }()
 	for _, t := range d.Trash {
 		if all || ids[t.ID] {
 			n++
+			purged = append(purged, t)
 			if d.Versions != nil {
 				delete(d.Versions, t.ID)
 			}
@@ -1373,6 +1398,14 @@ func hItemUseCode(s *desktopServer, p json.RawMessage) (any, error) {
 
 func (s *desktopServer) fileFor(id string) (string, []byte, error) {
 	if ref, ok := s.vault.FindItem(id); ok {
+		if file, ok := s.vault.ItemRecordFields(ref)["file"].(map[string]any); ok {
+			switch {
+			case file["locked"] == true:
+				return "", nil, rpcErr("file_locked", "This file has its own password. Open it from the Vault.")
+			case file["remote"] == true:
+				return "", nil, rpcErr("unsupported", "This file is stored in APM Sync. Open it from the Vault.")
+			}
+		}
 		name, content, ok := s.vault.ItemFileContent(ref)
 		if !ok {
 			return "", nil, rpcErr("invalid", "That item has no file.")
@@ -3163,7 +3196,7 @@ func (s *desktopServer) applyMCPTx(tx src.MCPTransaction) (string, error) {
 		err = s.save("Approved " + tx.TokenName + ": " + tx.Preview)
 	}
 	if err != nil {
-		if data, rerr := os.ReadFile(s.vaultPath); rerr == nil {
+		if data, rerr := os.ReadFile(s.storagePath()); rerr == nil {
 			if v, derr := src.DecryptVault(data, s.password, 1); derr == nil {
 				s.vault = v
 			}
@@ -3269,7 +3302,7 @@ func hDataImport(s *desktopServer, p json.RawMessage) (any, error) {
 	}
 	s.vault.CurrentSpace = prevSpace
 	if err != nil {
-		if data, rerr := os.ReadFile(s.vaultPath); rerr == nil {
+		if data, rerr := os.ReadFile(s.storagePath()); rerr == nil {
 			if v, derr := src.DecryptVault(data, s.password, 1); derr == nil {
 				s.vault = v
 			}

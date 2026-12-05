@@ -32,6 +32,9 @@ type cliSyncHost struct {
 	v        *src.Vault
 	pass     string
 	readonly bool
+	// resync is set when the cloud hook changed items after a sync, so the
+	// command syncs once more to push them.
+	resync bool
 }
 
 func (h *cliSyncHost) UseVault(fn func(v *src.Vault, password string) (bool, error)) error {
@@ -68,7 +71,76 @@ func cliSyncer(write bool) (*cliSyncHost, *src.Syncer) {
 		cliFail("Vault is in READ-ONLY mode. Cannot change APM Sync.")
 	}
 	h := &cliSyncHost{v: v, pass: pass, readonly: readonly}
-	return h, src.NewSyncer(h)
+	return h, newCLISyncer(h)
+}
+
+// cliConvertedNotice is shown once after a device moved to cloud-only.
+const cliConvertedNotice = "Your vault now lives in APM Sync. This device keeps an encrypted offline copy instead of vault.dat, and Vault files are stored in the cloud."
+
+// newCLISyncer is a syncer over h that, like the app, keeps a signed-in
+// device cloud-only: after a sync it moves Vault files to object storage and
+// replaces vault.dat with cloud.json and the offline copy.
+func newCLISyncer(h *cliSyncHost) *src.Syncer {
+	sy := src.NewSyncer(h)
+	if v := h.v; v.Sync.SignedIn() && !v.Sync.CloudOnly && !h.readonly && !v.IsNewerFormat() {
+		v.Sync.CloudOnly = true
+		v.Sync.Notice = cliConvertedNotice
+	}
+	sy.OnCloudSynced = func(st *src.SyncState) { cliCloudSynced(h, sy, st) }
+	sy.OnCloudRevoked = func() {
+		h.mu.Lock()
+		h.v = nil
+		h.mu.Unlock()
+		src.RemoveCloudFiles(homeVault())
+		color.Yellow("This device was removed from your APM account, so its offline copy was erased.")
+	}
+	return sy
+}
+
+func cliCloudSynced(h *cliSyncHost, sy *src.Syncer, st *src.SyncState) {
+	if h.readonly {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Hour)
+	moved, err := sy.UploadInlineMedia(ctx, nil)
+	cancel()
+	if err != nil {
+		color.Yellow("Vault files will move to APM Sync later: %v", err)
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.v == nil {
+		return
+	}
+	h.resync = h.resync || moved > 0
+	name := ""
+	if h.v.Desktop != nil {
+		name = h.v.Desktop.Name
+	}
+	if err := src.SaveCloudPointer(homeVault(), src.CloudPointerFromSync(st, name)); err != nil {
+		return
+	}
+	if !src.VaultExists(homeVault()) && src.HasCloudCache(homeVault()) {
+		return
+	}
+	data, err := src.EncryptVault(h.v, h.pass)
+	if err != nil || src.WriteCloudCache(homeVault(), data) != nil {
+		return
+	}
+	_ = os.Remove(homeVault())
+	vaultPath = src.CloudCachePath(homeVault())
+	fmt.Println(cliConvertedNotice)
+}
+
+// syncAgain runs one more sync when the cloud hook changed items.
+func syncAgain(ctx context.Context, h *cliSyncHost, sy *src.Syncer) {
+	h.mu.Lock()
+	again := h.resync
+	h.resync = false
+	h.mu.Unlock()
+	if again {
+		_ = sy.SyncNow(ctx)
+	}
 }
 
 func syncContext() (context.Context, context.CancelFunc) {
@@ -147,7 +219,7 @@ func newAccountCmd() *cobra.Command {
 	}
 	var asJSON bool
 
-	var cloudOnly bool
+	var cloudOnly bool // kept for old scripts: every account is cloud-only
 	signup := &cobra.Command{
 		Use:   "signup [email]",
 		Short: "Create an APM Sync account with this vault's master password",
@@ -155,24 +227,11 @@ func newAccountCmd() *cobra.Command {
 		Args:  cobra.MaximumNArgs(1),
 		Run: func(cmd *cobra.Command, args []string) {
 			email := argOrPrompt(args, "Email: ")
-			if !cmd.Flags().Changed("cloud-only") {
-				ans := strings.ToLower(strings.TrimSpace(promptLine("Keep a local vault.dat copy on this device? [Y/n]: ")))
-				cloudOnly = ans == "n" || ans == "no"
-			}
 			h, sy := cliSyncer(true)
-			sy.OnCloudSynced = func(st *src.SyncState) {
-				name := ""
-				if h.v != nil && h.v.Desktop != nil {
-					name = h.v.Desktop.Name
-				}
-				if err := src.SaveCloudPointer(vaultPath, src.CloudPointerFromSync(st, name)); err == nil {
-					_ = os.Remove(vaultPath)
-				}
-			}
 			ctx, cancel := syncContext()
 			defer cancel()
 			fmt.Println("Creating the account...")
-			if err := sy.SignUp(ctx, email, cloudOnly); err != nil {
+			if err := sy.SignUp(ctx, email); err != nil {
 				syncFail(err)
 			}
 			st := sy.Status()
@@ -189,12 +248,10 @@ func newAccountCmd() *cobra.Command {
 			}
 			color.Green("Signed in to APM Sync as %s.", email)
 			syncOnceAfter(h, sy)
-			if cloudOnly {
-				fmt.Println("Cloud-only mode is on: local vault.dat was removed.")
-			}
 		},
 	}
-	signup.Flags().BoolVar(&cloudOnly, "cloud-only", false, "Remove local vault.dat after syncing (cloud-only mode)")
+	signup.Flags().BoolVar(&cloudOnly, "cloud-only", false, "No effect: every account is cloud-only")
+	_ = signup.Flags().MarkHidden("cloud-only")
 
 	login := &cobra.Command{
 		Use:     "login [email]",
@@ -227,10 +284,19 @@ func newAccountCmd() *cobra.Command {
 		Args:    cobra.NoArgs,
 		Run: func(cmd *cobra.Command, args []string) {
 			_, sy := cliSyncer(true)
+			cloud := vaultPath != homeVault()
+			if cloud && !promptConfirm("This device only keeps an offline copy of the vault, and signing out erases it. Your vault stays in APM Sync. Sign out? [y/N] ", false) {
+				cliFail("Cancelled.")
+			}
 			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 			defer cancel()
 			if err := sy.SignOut(ctx); err != nil {
 				syncFail(err)
+			}
+			if cloud {
+				src.RemoveCloudFiles(homeVault())
+				color.Green("Signed out of APM Sync. This device's offline copy was erased.")
+				return
 			}
 			color.Green("Signed out of APM Sync. The vault stays on this device.")
 		},
@@ -252,36 +318,56 @@ func newAccountCmd() *cobra.Command {
 	}
 	status.Flags().BoolVar(&asJSON, "json", false, "Print the status as JSON")
 
-	var wipeOtherDevices bool
+	var wipeOtherDevices bool // kept for old scripts: other devices are always wiped
 	del := &cobra.Command{
 		Use:   "delete",
-		Short: "Delete the APM Sync account and keep the vault on this device",
-		Args:  cobra.NoArgs,
+		Short: "Delete the APM account and keep the vault on this device only",
+		Long: "Delete the APM account: its devices, synced items and Vault files on the server.\n\n" +
+			"This device downloads every Vault file first and keeps the whole vault as a normal vault.dat. " +
+			"Every other device on the account removes its copy.",
+		Args: cobra.NoArgs,
 		Run: func(cmd *cobra.Command, args []string) {
-			_, sy := cliSyncer(true)
+			h, sy := cliSyncer(true)
 			st := sy.Status()
 			if !st.SignedIn {
 				syncFail(src.ErrSyncNotSignedIn)
 			}
-			color.Yellow("This deletes the APM Sync account %s: its devices and every synced item on the server.", st.Email)
-			fmt.Println("This device keeps the local vault.dat.")
-			if !cmd.Flags().Changed("wipe-other-devices") {
-				ans := strings.ToLower(strings.TrimSpace(promptLine("Also remove the local vault copy from your other devices? [y/N]: ")))
-				wipeOtherDevices = ans == "y" || ans == "yes"
-			}
+			color.Yellow("This deletes the APM account %s: its devices, synced items and Vault files on the server.", st.Email)
+			color.Yellow("Every other device on the account will erase its copy of the vault.")
+			fmt.Printf("This device downloads your Vault files and keeps the vault in %s.\n", homeVault())
 			if !strings.EqualFold(strings.TrimSpace(promptLine("Type the account's email to confirm: ")), st.Email) {
 				cliFail("Cancelled.")
 			}
-			ctx, cancel := syncContext()
+			ctx, cancel := context.WithTimeout(context.Background(), time.Hour)
 			defer cancel()
-			if err := sy.DeleteAccount(ctx, wipeOtherDevices); err != nil {
+			err := sy.DeleteAccount(ctx, func(phase string, done, total int) {
+				if total > 0 {
+					fmt.Printf("\rDownloading Vault files: %d/%d", done, total)
+					if done == total {
+						fmt.Println()
+					}
+				}
+			})
+			if err != nil {
 				syncFail(err)
 			}
-			_ = src.RemoveCloudPointer(vaultPath)
-			color.Green("The APM Sync account was deleted. Your vault is saved locally on this device.")
+			h.mu.Lock()
+			data, err := src.EncryptVault(h.v, h.pass)
+			if err == nil {
+				err = src.SaveVault(homeVault(), data)
+			}
+			h.mu.Unlock()
+			if err != nil {
+				cliSaveError(err)
+				os.Exit(1)
+			}
+			src.RemoveCloudFiles(homeVault())
+			vaultPath = homeVault()
+			color.Green("The APM account was deleted. Your vault is saved on this device at %s.", homeVault())
 		},
 	}
-	del.Flags().BoolVar(&wipeOtherDevices, "wipe-other-devices", false, "Tell other devices on the account to remove their local vault copy")
+	del.Flags().BoolVar(&wipeOtherDevices, "wipe-other-devices", true, "No effect: other devices are always wiped")
+	_ = del.Flags().MarkHidden("wipe-other-devices")
 
 	devices := &cobra.Command{
 		Use:   "devices",
@@ -552,10 +638,13 @@ func newSyncCmd() *cobra.Command {
 				runBackgroundSync()
 				return
 			}
-			_, sy := cliSyncer(false)
+			h, sy := cliSyncer(false)
 			ctx, cancel := syncContext()
 			defer cancel()
 			err := sy.SyncNow(ctx)
+			if err == nil {
+				syncAgain(ctx, h, sy)
+			}
 			st := sy.Status()
 			if asJSON {
 				printJSON(st)
@@ -695,6 +784,9 @@ func syncOnceAfter(h *cliSyncHost, sy *src.Syncer) {
 	ctx, cancel := syncContext()
 	defer cancel()
 	err := sy.SyncNow(ctx)
+	if err == nil {
+		syncAgain(ctx, h, sy)
+	}
 	switch {
 	case err == nil:
 		color.Green("Synced.")
@@ -728,7 +820,7 @@ func installSyncHook(cmd *cobra.Command) {
 			if err != nil {
 				return
 			}
-			c := exec.Command(exe, "sync", "now", "--background", "--vault", vaultPath)
+			c := exec.Command(exe, "sync", "now", "--background", "--vault", homeVault())
 			c.Env = os.Environ()
 			if err := c.Start(); err == nil {
 				_ = c.Process.Release()
@@ -772,9 +864,12 @@ func runBackgroundSync() {
 		return
 	}
 	h := &cliSyncHost{v: v, pass: sess.MasterPassword}
+	sy := newCLISyncer(h)
 	ctx, cancel := syncContext()
 	defer cancel()
-	_ = src.NewSyncer(h).SyncNow(ctx)
+	if sy.SyncNow(ctx) == nil {
+		syncAgain(ctx, h, sy)
+	}
 }
 
 // changeCLISyncPassword moves a signed-in account to the new master password

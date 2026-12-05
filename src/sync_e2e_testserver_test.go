@@ -38,3 +38,7 @@ func TestSyncTestServerEmailCodeAndEvents(t *testing.T) {
 func TestSyncTestServerFirstSyncDedupe(t *testing.T) {
 	runSyncFirstSyncDedupe(t, testServerEnv(t))
 }
+
+func TestSyncTestServerMedia(t *testing.T) {
+	runMediaEndToEnd(t, testServerEnv(t))
+}

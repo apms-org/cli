@@ -36,6 +36,7 @@ func (s *Syncer) newSyncState(email, deviceID string) *SyncState {
 		AuthURL:    SyncAuthURL(),
 		Server:     SyncServerURL(),
 		Enabled:    true,
+		CloudOnly:  true,
 	}
 }
 
@@ -149,11 +150,11 @@ func (s *Syncer) install(st *SyncState) error {
 }
 
 // SignUp creates an APM account with the unlocked vault's master password.
-// When cloudOnly is true, the local vault.dat is removed after the first
-// sync completes and only a cloud pointer remains on disk.
-// When the email has to be verified first, the account waits for the code
-// (VerifyEmail).
-func (s *Syncer) SignUp(ctx context.Context, email string, cloudOnly ...bool) error {
+// Every account is cloud-only: the local vault.dat is removed after the
+// first sync, leaving cloud.json and the offline copy. The old cloudOnly
+// argument is ignored. When the email has to be verified first, the account
+// waits for the code (VerifyEmail).
+func (s *Syncer) SignUp(ctx context.Context, email string, _ ...bool) error {
 	email = strings.TrimSpace(email)
 	if !validSyncEmail(email) {
 		return errors.New("enter a valid email address")
@@ -165,7 +166,6 @@ func (s *Syncer) SignUp(ctx context.Context, email string, cloudOnly ...bool) er
 	secrets := DeriveSyncSecrets(password, email)
 	defer Wipe(secrets.WrapKey)
 	st := s.newSyncState(email, deviceID)
-	st.CloudOnly = len(cloudOnly) > 0 && cloudOnly[0]
 	st.AuthSecret = secrets.AuthSecret
 	sess, err := NewNeonAuth(st.AuthURL).SignUp(ctx, email, secrets.AuthSecret, syncDisplayName(email))
 	if err != nil {
@@ -342,21 +342,27 @@ func (s *Syncer) SignOut(ctx context.Context) error {
 	return err
 }
 
-// DeleteAccount deletes the account: its devices, keys and records on APM
-// Sync, then the Neon Auth user. When wipeDevices is true, other devices are
-// told to remove their local copy; the vault on this device stays (and is
-// written back to disk if this device was cloud-only).
-func (s *Syncer) DeleteAccount(ctx context.Context, wipeDevices ...bool) error {
+// DeleteAccount deletes the account: its devices, keys, records and media
+// on APM Sync, then the Neon Auth user. Every file in object storage is
+// first brought back into the vault, which stays on this device (the host
+// writes it as a normal vault.dat). Every other device is told to remove
+// its copy.
+func (s *Syncer) DeleteAccount(ctx context.Context, progress MediaProgress) error {
 	cfg, err := s.config()
 	if err != nil {
 		return err
 	}
-	wipe := len(wipeDevices) > 0 && wipeDevices[0]
-	if err := s.api(cfg).DeleteAccount(ctx, wipe); err != nil {
+	if cfg.st.Approved() {
+		if err := s.DownloadRemoteMedia(ctx, progress); err != nil {
+			return err
+		}
+	}
+	if err := s.api(cfg).DeleteAccount(ctx, true); err != nil {
 		return err
 	}
 	authErr := cfg.auth().DeleteUser(ctx, cfg.session(), cfg.st.AuthSecret)
 	err = s.host.UseVault(func(v *Vault, _ string) (bool, error) {
+		v.dropRemoteRefs()
 		v.Sync = nil
 		UpdateSyncMarker(v)
 		return true, nil

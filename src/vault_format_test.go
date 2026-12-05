@@ -129,8 +129,8 @@ func TestIdentityVaultIsStampedWithIdentityRevision(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if v.FormatRevision != VaultFormatRevision {
-		t.Fatalf("a vault with an identity should be stamped %d, got %d", VaultFormatRevision, v.FormatRevision)
+	if v.FormatRevision != vaultRevisionWithIdentities {
+		t.Fatalf("a vault with an identity should be stamped %d, got %d", vaultRevisionWithIdentities, v.FormatRevision)
 	}
 	out, err := DecryptVault(data, formatTestPassword, 1)
 	if err != nil {

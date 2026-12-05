@@ -10,6 +10,7 @@ import (
 	"mime"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -399,9 +400,43 @@ func ItemFields(spec ItemTypeSpec, elem reflect.Value) map[string]any {
 			size = content.Len()
 		}
 		delete(out, "file_name")
-		out["file"] = map[string]any{"name": name, "size": size, "mime": MimeForFileName(name)}
+		file := map[string]any{"name": name, "size": size, "mime": MimeForFileName(name)}
+		if me, ok := mediaEntryOf(elem); ok {
+			it := mediaSlot{e: me}.item()
+			for _, k := range mediaOnlyKeys {
+				delete(out, k)
+			}
+			file = map[string]any{"name": name, "size": int(it.Size), "mime": it.Mime}
+			if it.Remote {
+				file["remote"] = true
+			}
+			if it.Locked {
+				file["locked"] = true
+			}
+		}
+		out["file"] = file
 	}
 	return out
+}
+
+// mediaOnlyKeys are MediaEntry fields the engine keeps up to date; field maps
+// neither show nor set them.
+var mediaOnlyKeys = []string{"mime", "size", "addedAt"}
+
+// mediaEntryOf copies a photo, video or audio item into a MediaEntry.
+func mediaEntryOf(elem reflect.Value) (*MediaEntry, bool) {
+	var m MediaEntry
+	switch e := elem.Interface().(type) {
+	case PhotoEntry:
+		m = MediaEntry(e)
+	case VideoEntry:
+		m = MediaEntry(e)
+	case AudioEntry:
+		m = MediaEntry(e)
+	default:
+		return nil, false
+	}
+	return &m, true
 }
 
 func toStringValue(x any) string {
@@ -511,7 +546,7 @@ func SetItemFields(spec ItemTypeSpec, elem reflect.Value, f map[string]any) erro
 		if strings.EqualFold(key, "space") || key == "passkeys" {
 			continue
 		}
-		if spec.Media && (key == "content" || key == "file_name") {
+		if spec.Media && (key == "content" || key == "file_name" || slices.Contains(mediaOnlyKeys, key)) {
 			continue
 		}
 		raw, ok := f[key]
@@ -582,6 +617,14 @@ func SetItemFields(spec ItemTypeSpec, elem reflect.Value, f map[string]any) erro
 						return fmt.Errorf("%w: file data is not valid base64", ErrItemInvalid)
 					}
 					elem.FieldByName("Content").SetBytes(b)
+					// New bytes replace whatever stored the old file.
+					if f := elem.FieldByName("Size"); f.IsValid() {
+						f.SetInt(int64(len(b)))
+						elem.FieldByName("Mime").SetString(MimeForFileName(elemString(elem, "FileName")))
+						for _, k := range []string{"Thumb", "Remote", "Lock"} {
+							elem.FieldByName(k).Set(reflect.Zero(elem.FieldByName(k).Type()))
+						}
+					}
 				}
 			}
 		}

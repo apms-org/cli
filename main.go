@@ -38,6 +38,18 @@ import (
 
 var vaultPath string
 
+// homeVaultPath is the vault path pm was given (vault.dat). On a cloud-only
+// device vaultPath is the offline copy next to it instead.
+var homeVaultPath string
+
+// homeVault is homeVaultPath, or vaultPath before the command set it.
+func homeVault() string {
+	if homeVaultPath != "" {
+		return homeVaultPath
+	}
+	return vaultPath
+}
+
 func init() {
 	exe, err := os.Executable()
 	if err != nil {
@@ -74,6 +86,8 @@ func main() {
 		Version: Version,
 		// --vault is parsed by now, so the unlock guard follows the vault in use.
 		PersistentPreRun: func(cmd *cobra.Command, args []string) {
+			homeVaultPath = vaultPath
+			vaultPath = src.ResolveVaultPath(vaultPath)
 			src.SetStateVaultPath(vaultPath)
 			installSyncHook(cmd)
 		},
@@ -2056,7 +2070,7 @@ func main() {
 	rootCmd.AddCommand(mcpCmd)
 	rootCmd.AddCommand(newDesktopCmd())
 	rootCmd.AddCommand(newExtensionCmd(), newAutolockCmd(), newWatchtowerCmd())
-	rootCmd.AddCommand(newAccountCmd(), newSyncCmd())
+	rootCmd.AddCommand(newAccountCmd(), newSyncCmd(), newVaultCmd())
 	totpCmd.AddCommand(newTOTPLinkCmd(), newTOTPUnlinkCmd())
 
 	rootCmd.PersistentFlags().StringVarP(&vaultPath, "vault", "v", vaultPath, "Vault file path")

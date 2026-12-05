@@ -19,7 +19,7 @@ func TestDesktopSyncCloudOnlyLifecycleAndCancel(t *testing.T) {
 
 	// 1. Create a local vault with one item.
 	dirA := filepath.Join(dir, "a")
-	sA, _ := newSyncDesktop(t, dirA)
+	sA, logA := newSyncDesktop(t, dirA)
 	mustRPC(t, sA, "vault.setup", map[string]any{"password": pass, "name": "Cloud Vault"})
 	mustRPC(t, sA, "item.add", map[string]any{
 		"type":  "password",
@@ -62,7 +62,7 @@ func TestDesktopSyncCloudOnlyLifecycleAndCancel(t *testing.T) {
 	}
 	sA.mu.Unlock()
 
-	// 5. Add a second device (gets its own local vault.dat copy).
+	// 5. Add a second device (it is cloud-only too: pointer + offline copy).
 	dirB := filepath.Join(dir, "b")
 	sB, logB := newSyncDesktop(t, dirB)
 	doneB := make(chan error, 1)
@@ -92,19 +92,19 @@ func TestDesktopSyncCloudOnlyLifecycleAndCancel(t *testing.T) {
 	if err := <-doneB; err != nil {
 		t.Fatalf("device B signInNew failed: %v", err)
 	}
-	if !src.VaultExists(sB.vaultPath) {
-		t.Fatal("expected device B to have its own local vault.dat copy")
+	if src.VaultExists(sB.vaultPath) || !src.HasCloudPointer(sB.vaultPath) || !src.HasCloudCache(sB.vaultPath) {
+		t.Fatal("expected device B to keep cloud.json and an offline copy, not vault.dat")
 	}
 
-	// 6. Cancel cloud from device A with wipeOtherDevices=true:
-	//    - Device A gets vault.dat written back to disk and cloud.json removed.
-	//    - Device B receives vault.wiped and its local vault.dat is deleted.
-	mustRPC(t, sA, "account.delete", map[string]any{"wipeOtherDevices": true})
+	// 6. Delete the account from device A (always wipes other devices):
+	//    - Device A gets vault.dat written back and its cloud files removed.
+	//    - Device B receives vault.wiped and its offline copy is erased.
+	mustRPC(t, sA, "account.delete", map[string]any{})
 	if !src.VaultExists(sA.vaultPath) {
 		t.Fatal("expected local vault.dat to be restored on the device that cancelled cloud")
 	}
-	if src.HasCloudPointer(sA.vaultPath) {
-		t.Fatal("expected cloud.json to be removed after cancelling cloud")
+	if src.HasCloudPointer(sA.vaultPath) || src.HasCloudCache(sA.vaultPath) {
+		t.Fatal("expected cloud.json and the offline copy to be removed after deleting the account")
 	}
 	data, err := os.ReadFile(sA.vaultPath)
 	if err != nil {
@@ -118,12 +118,15 @@ func TestDesktopSyncCloudOnlyLifecycleAndCancel(t *testing.T) {
 	// Wait briefly for SSE wipe event on device B.
 	wipeDeadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(wipeDeadline) {
-		if logB.has("vault.wiped") && !src.VaultExists(sB.vaultPath) {
+		if logB.has("vault.wiped") && !src.HasCloudCache(sB.vaultPath) {
 			break
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	if !logB.has("vault.wiped") || src.VaultExists(sB.vaultPath) {
-		t.Fatalf("expected device B to wipe its local vault.dat (wipedEvent=%v, exists=%v)", logB.has("vault.wiped"), src.VaultExists(sB.vaultPath))
+	if !logB.has("vault.wiped") || src.HasCloudCache(sB.vaultPath) || src.HasCloudPointer(sB.vaultPath) {
+		t.Fatalf("expected device B to erase its offline copy (wipedEvent=%v, cache=%v)", logB.has("vault.wiped"), src.HasCloudCache(sB.vaultPath))
+	}
+	if !logA.has("account.delete.progress") {
+		t.Fatal("account.delete should report progress")
 	}
 }

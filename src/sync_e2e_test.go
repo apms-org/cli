@@ -406,7 +406,7 @@ func runSyncEndToEnd(t *testing.T, env syncTestEnv) {
 	}
 
 	// Sign out on A, then delete: nothing is left on the server.
-	if err := sa.DeleteAccount(ctx); err != nil {
+	if err := sa.DeleteAccount(ctx, nil); err != nil {
 		t.Fatal(err)
 	}
 	if sa.Status().SignedIn {

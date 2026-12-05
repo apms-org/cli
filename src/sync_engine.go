@@ -66,6 +66,15 @@ type SyncStatus struct {
 	Locked                 bool              `json:"locked,omitempty"`
 	CloudOnly              bool              `json:"cloudOnly,omitempty"`
 	Profile                *SyncProfile      `json:"profile,omitempty"`
+	// Storage is where the Vault's files go: "cloud" with an account,
+	// "local" without.
+	Storage string `json:"storage"`
+	// OfflineCopy is set when this device has cloud-cache.dat (the host
+	// fills it in: it knows the path).
+	OfflineCopy bool `json:"offlineCopy"`
+	// ConvertedNotice is the one-time message after this device moved to
+	// cloud-only, until account.dismissNotice.
+	ConvertedNotice *string `json:"convertedNotice"`
 }
 
 // SyncProfile is the account's name and avatar. Image is a data URL, or
@@ -121,6 +130,10 @@ type Syncer struct {
 	// OnWipe runs when the account was cancelled with wipeDevices=true and
 	// this device is told to remove its local vault copy.
 	OnWipe func()
+	// OnCloudRevoked runs instead of a local sign-out when a cloud-only
+	// device was removed from the account: the host drops the vault and its
+	// cloud files, as nothing on this device should keep a copy.
+	OnCloudRevoked func()
 
 	mu       sync.Mutex
 	state    string
@@ -345,7 +358,7 @@ func (s *Syncer) api(cfg *syncConfig) *SyncAPI {
 // StatusOf builds account.status from an unlocked vault. Call it under the
 // host's lock.
 func (s *Syncer) StatusOf(v *Vault) SyncStatus {
-	out := SyncStatus{Server: SyncServerURL(), Sync: SyncLoopStatus{State: SyncStateOff}}
+	out := SyncStatus{Server: SyncServerURL(), Sync: SyncLoopStatus{State: SyncStateOff}, Storage: "local"}
 	if v == nil {
 		out.Locked = true
 		return out
@@ -353,6 +366,11 @@ func (s *Syncer) StatusOf(v *Vault) SyncStatus {
 	st := v.Sync
 	if st == nil || !st.SignedIn() {
 		return out
+	}
+	out.Storage = "cloud"
+	if st.Notice != "" {
+		n := st.Notice
+		out.ConvertedNotice = &n
 	}
 	out.Server = st.Server
 	if out.Server == "" {
@@ -658,6 +676,9 @@ func (s *Syncer) SyncNow(ctx context.Context) error {
 	s.lastSync = time.Now()
 	s.mu.Unlock()
 	s.setState(SyncStateIdle, "")
+	if len(cfg.st.MediaDeletes) > 0 {
+		s.flushMediaDeletes(ctx)
+	}
 	if cfg.st.CloudOnly && s.OnCloudSynced != nil {
 		s.OnCloudSynced(&cfg.st)
 	}
@@ -1119,10 +1140,16 @@ func (s *Syncer) noteKeysVersion(deviceID string, version int64) {
 	}
 }
 
-// signOutLocal forgets the account on this device (after a revoke).
+// signOutLocal forgets the account on this device (after a revoke). A
+// cloud-only device hands over to OnCloudRevoked instead.
 func (s *Syncer) signOutLocal(deviceID string) {
+	cloud := false
 	_ = s.host.UseVault(func(v *Vault, _ string) (bool, error) {
 		if v.Sync == nil || v.Sync.DeviceID != deviceID {
+			return false, nil
+		}
+		if v.Sync.CloudOnly && s.OnCloudRevoked != nil {
+			cloud = true
 			return false, nil
 		}
 		v.Sync = nil
@@ -1132,6 +1159,9 @@ func (s *Syncer) signOutLocal(deviceID string) {
 	s.forgetTokens()
 	s.relisten()
 	s.setState(SyncStateIdle, "")
+	if cloud {
+		s.OnCloudRevoked()
+	}
 	s.emit("account.changed", nil)
 }
 

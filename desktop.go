@@ -156,6 +156,8 @@ type desktopServer struct {
 	transfers     map[string]*pendingTransfer
 	syncer        *src.Syncer
 	syncRun       syncRunState
+	// media is the Vault's gate, unlocked file keys and chunk cache.
+	media src.MediaSession
 	// passkeyCancel stops the recovery passkey ceremony in progress.
 	passkeyCancel context.CancelFunc
 }
@@ -432,6 +434,7 @@ func (s *desktopServer) dropKey() {
 	if s.syncer != nil {
 		s.syncer.Stop()
 	}
+	s.media.Reset()
 	s.vault = nil
 	s.password = ""
 	s.readonlyUntil = time.Time{}
@@ -443,6 +446,18 @@ func (s *desktopServer) isCloudOnly() bool {
 	return s.vault != nil && s.vault.Sync != nil && s.vault.Sync.CloudOnly
 }
 
+// storagePath is the file the vault lives in: vault.dat, or the offline copy
+// (cloud-cache.dat) on a cloud-only device.
+func (s *desktopServer) storagePath() string {
+	return src.ResolveVaultPath(s.vaultPath)
+}
+
+// cloudConverted reports whether this cloud-only device has switched from
+// vault.dat to cloud.json and the offline copy.
+func (s *desktopServer) cloudConverted() bool {
+	return s.isCloudOnly() && src.HasCloudPointer(s.vaultPath) && !src.VaultExists(s.vaultPath)
+}
+
 func (s *desktopServer) writeVault(data []byte, recordCommit bool, note string) error {
 	if len(data) == 0 {
 		return errors.New("refusing to write an empty vault")
@@ -452,13 +467,17 @@ func (s *desktopServer) writeVault(data []byte, recordCommit bool, note string) 
 	if s.syncRun.signInNew != nil && !s.syncRun.finishing {
 		return rpcErr("busy", "Signing in to APM Sync. Try again when it finishes.")
 	}
-	// Cloud-only vaults live in memory while unlocked and never write a
-	// local vault.dat to disk (until cloud sync is cancelled).
-	if s.isCloudOnly() || s.syncRun.droppingCloud {
+	// While signing out of a cloud-only account nothing is written: the
+	// device keeps no copy.
+	if s.syncRun.droppingCloud {
 		return nil
 	}
 	hash := sha256Hex(data)
 	s.lastWriteHash = hash
+	// A cloud-only device keeps its offline copy instead of vault.dat.
+	if s.cloudConverted() {
+		return src.WriteCloudCache(s.vaultPath, data)
+	}
 	if recordCommit {
 		if err := src.SaveVault(s.vaultPath, data); err != nil {
 			return err
@@ -509,7 +528,7 @@ func (s *desktopServer) withSnapshot(result map[string]any) map[string]any {
 }
 
 func (s *desktopServer) reloadFromDisk() error {
-	data, err := os.ReadFile(s.vaultPath)
+	data, err := os.ReadFile(s.storagePath())
 	if err != nil {
 		return err
 	}
@@ -674,7 +693,7 @@ func (s *desktopServer) startWatcher() {
 				if !ok {
 					return
 				}
-				if filepath.Clean(ev.Name) != s.vaultPath {
+				if name := filepath.Clean(ev.Name); name != s.vaultPath && name != src.CloudCachePath(s.vaultPath) {
 					continue
 				}
 				s.mu.Lock()
@@ -698,9 +717,9 @@ func (s *desktopServer) onVaultFileChanged() {
 	if !s.unlocked() {
 		return
 	}
-	data, err := os.ReadFile(s.vaultPath)
+	data, err := os.ReadFile(s.storagePath())
 	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
+		if errors.Is(err, os.ErrNotExist) && !s.isCloudOnly() {
 			s.dropKey()
 			s.emit("vault.locked", map[string]any{"reason": "The vault file was removed."})
 		}
@@ -1576,7 +1595,7 @@ func (s *desktopServer) createdTime() time.Time {
 func (s *desktopServer) snapshot() map[string]any {
 	v := s.vault
 	var modified time.Time
-	if st, err := os.Stat(s.vaultPath); err == nil {
+	if st, err := os.Stat(s.storagePath()); err == nil {
 		modified = st.ModTime()
 	}
 	params := src.GetProfile(v.Profile)

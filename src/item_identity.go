@@ -171,8 +171,13 @@ func (v *Vault) itemContentHash(slot itemSlot) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-func spacesHash(spaces []string) string {
-	b, _ := json.Marshal(spaces)
+// spacesStateHash hashes what the space list record carries: the spaces
+// and the Vault gate.
+func (v *Vault) spacesStateHash() string {
+	b, _ := json.Marshal(struct {
+		Spaces    []string
+		MediaLock *MediaLock `json:",omitempty"`
+	}{v.Spaces, v.MediaLock})
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:])
 }
@@ -188,7 +193,7 @@ func (v *Vault) currentItemHashes() map[string]string {
 // markIdentityBaseline remembers the current content of every item, so the
 // next save only stamps what changed after this point.
 func (v *Vault) markIdentityBaseline() {
-	v.identity = &identityBaseline{hashes: v.currentItemHashes(), spaces: spacesHash(v.Spaces)}
+	v.identity = &identityBaseline{hashes: v.currentItemHashes(), spaces: v.spacesStateHash()}
 }
 
 func (v *Vault) baseline() *identityBaseline {
@@ -244,7 +249,7 @@ func (v *Vault) stampItemIdentity(now time.Time) {
 		}
 		v.Tombstones = kept
 	}
-	sh := spacesHash(v.Spaces)
+	sh := v.spacesStateHash()
 	if sh != base.spaces || v.SpacesUpdatedAt == "" {
 		v.SpacesUpdatedAt = ts
 	}

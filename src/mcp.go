@@ -635,7 +635,7 @@ func ServeMCP(opts MCPServeOptions, vaultPath string, transport mcp.Transport) e
 			return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: "Entry not found"}}}, nil
 		}
 
-		jsonData, _ := json.MarshalIndent(foundItem, "", "  ")
+		jsonData, _ := json.MarshalIndent(mcpSafeItem(foundItem), "", "  ")
 
 		ephemeralKey := make([]byte, 32)
 		if _, err := rand.Read(ephemeralKey); err != nil {
@@ -690,10 +690,10 @@ func ServeMCP(opts MCPServeOptions, vaultPath string, transport mcp.Transport) e
 		searchSlice := func(items interface{}, typeName string) {
 			val := reflect.ValueOf(items)
 			for i := 0; i < val.Len(); i++ {
-				item := val.Index(i)
-				data, _ := json.Marshal(item.Interface())
+				item := mcpSafeItem(val.Index(i).Interface())
+				data, _ := json.Marshal(item)
 				if strings.Contains(strings.ToLower(string(data)), searchTerm) {
-					results = append(results, fmt.Sprintf("[%s] %v", typeName, item.Interface()))
+					results = append(results, fmt.Sprintf("[%s] %v", typeName, item))
 				}
 			}
 		}
@@ -1338,4 +1338,18 @@ func unlockVaultForMCP(vaultPath string) (*Vault, string, error) {
 	vault.readOnly = session.ReadOnly
 
 	return vault, session.MasterPassword, nil
+}
+
+// mcpSafeItem hides a Vault file's bytes, keys and thumbnail from MCP
+// clients: they see what the file is, never what it holds.
+func mcpSafeItem(x any) any {
+	m, ok := mediaEntryOf(reflect.ValueOf(x))
+	if !ok {
+		return x
+	}
+	it := mediaSlot{e: m}.item()
+	return map[string]any{
+		"name": it.Name, "file_name": it.FileName, "mime": it.Mime, "size": it.Size,
+		"added_at": it.AddedAt, "space": it.Space, "in_cloud": it.Remote, "has_password": it.Locked,
+	}
 }

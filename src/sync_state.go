@@ -54,10 +54,16 @@ type SyncState struct {
 
 	// Enabled is the sync on/off switch. Signing in turns it on.
 	Enabled bool `json:"enabled,omitempty"`
-	// CloudOnly removes the local vault.dat after syncing and keeps the
-	// vault in memory while unlocked (cloud.json holds only the account
-	// pointer, no secrets or items).
+	// CloudOnly removes the local vault.dat after the first sync: the device
+	// then keeps cloud.json (the account pointer) and cloud-cache.dat (an
+	// offline copy). Every account is cloud-only; vaults signed in before
+	// that have it false until they convert on unlock.
 	CloudOnly bool `json:"cloud_only,omitempty"`
+	// Notice is a one-time message for the app (after auto-conversion).
+	Notice string `json:"notice,omitempty"`
+	// MediaDeletes are object storage deletes that failed, retried after
+	// the next sync.
+	MediaDeletes []string `json:"media_deletes,omitempty"`
 
 	Cursor   int64                      `json:"cursor,omitempty"`
 	Records  map[string]SyncRecordState `json:"records,omitempty"`
