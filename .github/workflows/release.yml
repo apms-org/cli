@@ -37,6 +37,10 @@ jobs:
 
     runs-on: ${{ matrix.os }}
 
+    env:
+      GOOS: ${{ matrix.goos }}
+      GOARCH: ${{ matrix.goarch }}
+
     steps:
       - uses: actions/checkout@v4
 
@@ -44,10 +48,6 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
-
-      - run: |
-          echo "GOOS=${{ matrix.goos }}" >> $GITHUB_ENV
-          echo "GOARCH=${{ matrix.goarch }}" >> $GITHUB_ENV
 
       - shell: bash
         run: |
