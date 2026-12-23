@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -220,7 +221,7 @@ func TestTransfer_DesktopImportCompareExport(t *testing.T) {
 		}
 		r := c.ok("transfer.export", params)
 		st, err := os.Stat(out)
-		if err != nil || st.Mode().Perm() != 0o600 || r["bytes"].(float64) == 0 {
+		if err != nil || (runtime.GOOS != "windows" && st.Mode().Perm() != 0o600) || r["bytes"].(float64) == 0 {
 			t.Fatalf("%s export file: %v %v", f, err, st)
 		}
 		if f == "txt" {

@@ -89,6 +89,12 @@ func (p *serveProc) waitFor(t *testing.T, substr string) {
 
 func (p *serveProc) stop(t *testing.T) {
 	t.Helper()
+	// Windows cannot send Ctrl+C to a child process.
+	if runtime.GOOS == "windows" {
+		_ = p.cmd.Process.Kill()
+		<-p.done
+		return
+	}
 	_ = p.cmd.Process.Signal(os.Interrupt)
 	select {
 	case <-p.done:
@@ -277,10 +283,10 @@ func TestBridgeCLI_ServeLockedAndPairing(t *testing.T) {
 	b.ok("POST", "/api/lock", nil)
 	p.waitFor(t, "Vault locked: Locked from the browser.")
 	p.stop(t)
-	if p.err != nil {
+	if runtime.GOOS != "windows" && p.err != nil {
 		t.Fatalf("serve should exit cleanly on interrupt: %v\n%s", p.err, p.output())
 	}
-	if !strings.Contains(p.output(), "Bridge stopped.") {
+	if runtime.GOOS != "windows" && !strings.Contains(p.output(), "Bridge stopped.") {
 		t.Fatalf("missing stop message:\n%s", p.output())
 	}
 

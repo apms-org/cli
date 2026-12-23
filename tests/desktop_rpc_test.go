@@ -47,8 +47,8 @@ func newDesktopEnv(t *testing.T) *desktopEnv {
 	base := []string{}
 	for _, kv := range os.Environ() {
 		key := strings.SplitN(kv, "=", 2)[0]
-		switch key {
-		case "HOME", "TMPDIR", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_DATA_HOME", "APM_SESSION_ID", "APM_EPHEMERAL_ID", "APM_VAULT_PATH", "APM_STATE_DIR", "APM_ACTOR", "APM_CONTEXT":
+		switch strings.ToUpper(key) {
+		case "USERPROFILE", "APPDATA", "LOCALAPPDATA", "TMP", "TEMP", "HOME", "TMPDIR", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_DATA_HOME", "APM_SESSION_ID", "APM_EPHEMERAL_ID", "APM_VAULT_PATH", "APM_STATE_DIR", "APM_ACTOR", "APM_CONTEXT":
 			continue
 		}
 		base = append(base, kv)
@@ -56,6 +56,12 @@ func newDesktopEnv(t *testing.T) *desktopEnv {
 	e.env = append(base,
 		"HOME="+filepath.Join(dir, "home"),
 		"TMPDIR="+filepath.Join(dir, "tmp"),
+		// Windows reads these instead of HOME and TMPDIR.
+		"USERPROFILE="+filepath.Join(dir, "home"),
+		"APPDATA="+filepath.Join(dir, "home", "AppData", "Roaming"),
+		"LOCALAPPDATA="+filepath.Join(dir, "home", "AppData", "Local"),
+		"TMP="+filepath.Join(dir, "tmp"),
+		"TEMP="+filepath.Join(dir, "tmp"),
 		"APM_DESKTOP_NO_TOUCHID=1",
 		"APM_ICONS_OFFLINE=1",
 		"APM_DESKTOP_MAIL_DIR="+e.mailDir,
