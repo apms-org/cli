@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -198,7 +199,7 @@ func TestMCPConfigMergeKeepsOtherServers(t *testing.T) {
 	if string(got) != want {
 		t.Fatalf("merged file:\n%s\nwant:\n%s", got, want)
 	}
-	if st, _ := os.Stat(path); st.Mode().Perm() != 0644 {
+	if st, _ := os.Stat(path); runtime.GOOS != "windows" && st.Mode().Perm() != 0644 {
 		t.Fatalf("file mode changed to %v", st.Mode().Perm())
 	}
 

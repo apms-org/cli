@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -254,7 +255,7 @@ func TestIconFetchAndCache(t *testing.T) {
 		if strings.Contains(name, "example") || !(strings.HasSuffix(name, ".img") || strings.HasSuffix(name, ".json")) || len(strings.Split(name, ".")[0]) != 64 {
 			t.Fatalf("cache file name leaks or is malformed: %s", name)
 		}
-		if info, _ := e.Info(); info.Mode().Perm() != 0600 {
+		if info, _ := e.Info(); runtime.GOOS != "windows" && info.Mode().Perm() != 0600 {
 			t.Fatalf("cache file %s mode %v", name, info.Mode().Perm())
 		}
 	}

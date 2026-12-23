@@ -16,6 +16,7 @@ func isolateMCPState(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
 	t.Setenv("HOME", dir)
+	t.Setenv("USERPROFILE", dir)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(dir, ".config"))
 	t.Setenv("APPDATA", filepath.Join(dir, "AppData"))
 	t.Setenv("APM_STATE_DIR", filepath.Join(dir, "state"))

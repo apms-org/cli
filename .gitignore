@@ -13,7 +13,6 @@ dev/pm.exe
 gha-creds-*.json
 site/
 /dev
-/tests
 .DS_Store
 apm
 /site/
