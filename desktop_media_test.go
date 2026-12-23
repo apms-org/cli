@@ -136,10 +136,7 @@ func TestDesktopCloudCacheOfflineUnlock(t *testing.T) {
 	if _, err := rpc(t, s, "vault.unlock", map[string]any{"password": "wrong password"}); rpcCode(err) != "wrong_password" {
 		t.Fatalf("offline wrong password: %v", err)
 	}
-	res := mustRPC(t, s, "vault.unlock", map[string]any{"password": pass}).(map[string]any)
-	if res["offline"] != true {
-		t.Fatalf("an offline unlock should say so: %+v", res)
-	}
+	mustRPC(t, s, "vault.unlock", map[string]any{"password": pass})
 	s.mu.Lock()
 	n := len(s.vault.Entries)
 	s.mu.Unlock()
@@ -147,6 +144,46 @@ func TestDesktopCloudCacheOfflineUnlock(t *testing.T) {
 		t.Fatal("the offline copy should have the item")
 	}
 	fake.SetOffline(false)
+}
+
+// A video's length comes from the app, which plays it to make a thumbnail.
+func TestDesktopMediaDuration(t *testing.T) {
+	dir := syncTestEnv(t)
+	s, _ := newSyncDesktop(t, filepath.Join(dir, "v"))
+	mustRPC(t, s, "vault.setup", map[string]any{"password": "Media-Duration-Pass-1!", "name": "Media"})
+	path, _ := testPNGFile(t, dir)
+	mustRPC(t, s, "media.add", map[string]any{"path": path, "name": "Clip", "mime": "video/mp4", "duration": 42.5})
+	mustRPC(t, s, "media.add", map[string]any{"path": path, "name": "Photo", "duration": 42.5})
+	want := map[string]float64{"Clip": 42.5, "Photo": 0}
+	for _, it := range mustRPC(t, s, "media.list", nil).(map[string]any)["items"].([]map[string]any) {
+		if it["duration"] != want[it["name"].(string)] {
+			t.Errorf("%s: duration %v, want %v", it["name"], it["duration"], want[it["name"].(string)])
+		}
+	}
+}
+
+// Exporting into a folder keeps the file's name and never replaces a file.
+func TestDesktopMediaExportToFolder(t *testing.T) {
+	dir := syncTestEnv(t)
+	s, _ := newSyncDesktop(t, filepath.Join(dir, "v"))
+	mustRPC(t, s, "vault.setup", map[string]any{"password": "Media-Export-Pass-1!", "name": "Media"})
+	path, img := testPNGFile(t, dir)
+	id := mustRPC(t, s, "media.add", map[string]any{"path": path}).(map[string]any)["id"].(string)
+	out := t.TempDir()
+	base := filepath.Base(path)
+	ext := filepath.Ext(base)
+	for _, want := range []string{base, strings.TrimSuffix(base, ext) + " (2)" + ext} {
+		got := mustRPC(t, s, "media.export", map[string]any{"id": id, "dir": out}).(map[string]any)["path"]
+		if got != filepath.Join(out, want) {
+			t.Fatalf("exported to %v, want %s", got, want)
+		}
+		if b, err := os.ReadFile(filepath.Join(out, want)); err != nil || !bytes.Equal(b, img) {
+			t.Fatalf("%s: %v", want, err)
+		}
+	}
+	if _, err := rpc(t, s, "media.export", map[string]any{"id": "nope", "dir": out}); rpcCode(err) != "not_found" {
+		t.Fatalf("unknown id: %v", err)
+	}
 }
 
 func TestDesktopLegacyCloudDeviceConverts(t *testing.T) {

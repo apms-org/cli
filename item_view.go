@@ -66,6 +66,7 @@ var itemKinds = map[string]itemKind{
 	"photo":       {"Photo", []itemField{req("name", "Name", "text"), req("file", "Image", "file")}},
 	"audio":       {"Audio", []itemField{req("name", "Name", "text"), req("file", "Audio file", "file")}},
 	"video":       {"Video", []itemField{req("name", "Name", "text"), req("file", "Video file", "file")}},
+	"file":        {"File", []itemField{req("name", "Name", "text"), req("file", "File", "file")}},
 }
 
 func kindOf(ref src.VaultItemRef) itemKind {
@@ -460,10 +461,10 @@ func copyMenu(copies []copyTarget, open func()) {
 		var n int
 		if _, err := fmt.Sscanf(in, "%d", &n); err == nil && n >= 1 && n <= len(copies) {
 			c := copies[n-1]
+			copyToClipboard(c.value())
 			if c.secret {
-				copyToClipboardWithExpiry(c.value())
+				color.Green("Secret copied to clipboard.")
 			} else {
-				copyToClipboard(c.value())
 				color.Green("Copied %s.", strings.ToLower(c.label))
 			}
 			continue

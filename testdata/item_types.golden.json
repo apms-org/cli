@@ -1411,6 +1411,7 @@
       "titleKey": "name",
       "primary": "password",
       "blurb": "A file sealed with its own password.",
+      "retired": true,
       "fields": [
         {
           "key": "name",
@@ -1600,6 +1601,37 @@
             }
           },
           "subtitle": "lease.pdf · 248 KB"
+        }
+      ]
+    },
+    {
+      "id": "file",
+      "label": "File",
+      "plural": "Files",
+      "icon": "file",
+      "cat": "media",
+      "titleKey": "name",
+      "primary": null,
+      "blurb": "Any other file: a PDF, an archive, a binary.",
+      "fields": [
+        {
+          "key": "name",
+          "label": "Name",
+          "kind": "text",
+          "required": true,
+          "placeholder": "Tax return"
+        },
+        {
+          "key": "file",
+          "label": "File",
+          "kind": "file",
+          "required": true
+        }
+      ],
+      "subtitles": [
+        {
+          "fields": {},
+          "subtitle": ""
         }
       ]
     }

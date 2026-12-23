@@ -228,7 +228,7 @@ func runBridgeServe(port int, locked bool, idle *time.Duration, promptStdin bool
 	if port > 0 {
 		s.bridge.port = port
 	}
-	if !src.VaultExists(s.vaultPath) {
+	if !src.VaultExists(s.vaultPath) && !src.HasCloudPointer(s.vaultPath) {
 		color.Red("No vault found at %s. Run 'pm setup' first.", s.vaultPath)
 		return 1
 	}

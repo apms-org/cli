@@ -6,7 +6,9 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -19,7 +21,11 @@ import (
 // long: the engine takes s.mu itself.
 
 // mediaReadMax is the most media.read returns at once.
-const mediaReadMax = 8 << 20
+const (
+	mediaReadMax           = 8 << 20
+	mediaListPrefetchCount = 8
+	mediaPrefetchMaxIDs    = 16
+)
 
 func init() {
 	for name, m := range map[string]desktopMethod{
@@ -29,6 +35,7 @@ func init() {
 		"media.setLock":         {fn: hMediaSetLock},
 		"media.add":             {fn: hMediaAdd, long: true},
 		"media.read":            {fn: hMediaRead, long: true},
+		"media.prefetch":        {fn: hMediaPrefetch, long: true},
 		"media.unlockFile":      {fn: hMediaUnlockFile, long: true},
 		"media.setFilePassword": {fn: hMediaSetFilePassword, long: true},
 		"media.rename":          {fn: hMediaRename, long: true},
@@ -52,8 +59,6 @@ func mediaRPCError(err error) error {
 		return rpcErr("wrong_password", "That file password is not correct.")
 	case errors.Is(err, src.ErrMediaNotFound):
 		return rpcErr("not_found", "That file is no longer in the Vault.")
-	case errors.Is(err, src.ErrNotMedia):
-		return rpcErr("invalid", "The Vault takes photos, videos and audio files.")
 	case errors.Is(err, src.ErrMediaCorrupt):
 		return rpcErr("media_damaged", "This file is damaged or was changed, so APM can't open it.")
 	case errors.Is(err, src.ErrItemExists):
@@ -83,8 +88,8 @@ func mediaItemView(it src.MediaItem) map[string]any {
 	}
 	return map[string]any{
 		"id": it.ID, "type": it.Type, "name": it.Name, "fileName": it.FileName, "mime": it.Mime,
-		"size": it.Size, "addedAt": ms(parseRFC3339(it.AddedAt)), "thumb": thumb,
-		"locked": it.Locked, "remote": it.Remote, "space": space,
+		"size": it.Size, "duration": it.Duration, "addedAt": ms(parseRFC3339(it.AddedAt)), "thumb": thumb,
+		"locked": it.Locked, "remote": it.Remote, "space": space, "tags": it.Tags, "expiry": it.Expiry,
 	}
 }
 
@@ -131,19 +136,31 @@ func hMediaList(s *desktopServer, p json.RawMessage) (any, error) {
 	}
 	approved := s.vault.Sync.Approved()
 	items := []map[string]any{}
+	var prefetchIDs []string
 	if open {
 		for _, it := range s.vault.MediaItems() {
 			items = append(items, mediaItemView(it))
+			if storage == "cloud" && approved && it.Remote && !it.Locked && it.Type == "photo" && len(prefetchIDs) < mediaListPrefetchCount {
+				prefetchIDs = append(prefetchIDs, it.ID)
+			}
 		}
 	}
 	s.mu.Unlock()
 	var usage any
 	if storage == "cloud" && open && approved {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		if u, err := s.syncer.MediaUsage(ctx); err == nil {
+		if u, _, ok := s.media.CachedUsage(); ok {
 			usage = map[string]any{"used": u.Used, "quota": u.Quota}
 		}
-		cancel()
+		// Refresh usage and warm the RAM cache for visible photos without
+		// blocking the gallery from rendering.
+		go s.refreshMediaUsageAsync()
+		if len(prefetchIDs) > 0 {
+			go func(ids []string) {
+				ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+				defer cancel()
+				s.syncer.PrefetchMedia(ctx, &s.media, ids)
+			}(prefetchIDs)
+		}
 	}
 	return map[string]any{
 		"items":   items,
@@ -151,6 +168,49 @@ func hMediaList(s *desktopServer, p json.RawMessage) (any, error) {
 		"usage":   usage,
 		"lock":    map[string]any{"mode": mode, "open": open},
 	}, nil
+}
+
+func (s *desktopServer) refreshMediaUsageAsync() {
+	gen := s.media.Generation()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	u, err := s.syncer.MediaUsage(ctx)
+	if err != nil {
+		return
+	}
+	s.mu.Lock()
+	ok := s.unlocked() && s.vault.MediaRemote() && s.media.GateOpen(s.vault.MediaLock)
+	s.mu.Unlock()
+	if !ok {
+		return
+	}
+	if s.media.SetUsage(gen, u) {
+		s.emit("media.usage", map[string]any{"used": u.Used, "quota": u.Quota})
+	}
+}
+
+func hMediaPrefetch(s *desktopServer, p json.RawMessage) (any, error) {
+	var in struct {
+		IDs []string `json:"ids"`
+	}
+	if err := decodeParams(p, &in); err != nil {
+		return nil, err
+	}
+	if err := s.requireUnlockedLocked(); err != nil {
+		return nil, err
+	}
+	if len(in.IDs) > mediaPrefetchMaxIDs {
+		in.IDs = in.IDs[:mediaPrefetchMaxIDs]
+	}
+	if len(in.IDs) > 0 {
+		ids := append([]string(nil), in.IDs...)
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+			defer cancel()
+			s.syncer.PrefetchMedia(ctx, &s.media, ids)
+		}()
+	}
+	return map[string]any{"ok": true}, nil
 }
 
 func hMediaUnlockGate(s *desktopServer, p json.RawMessage) (any, error) {
@@ -221,12 +281,14 @@ func hMediaSetLock(s *desktopServer, p json.RawMessage) (any, error) {
 
 func hMediaAdd(s *desktopServer, p json.RawMessage) (any, error) {
 	var in struct {
-		Path     string `json:"path"`
-		Name     string `json:"name"`
-		Mime     string `json:"mime"`
-		Thumb    string `json:"thumb"`
-		Password string `json:"password"`
-		Space    string `json:"space"`
+		ID       string  `json:"id"`
+		Path     string  `json:"path"`
+		Name     string  `json:"name"`
+		Mime     string  `json:"mime"`
+		Thumb    string  `json:"thumb"`
+		Duration float64 `json:"duration"`
+		Password string  `json:"password"`
+		Space    string  `json:"space"`
 	}
 	if err := decodeParams(p, &in); err != nil {
 		return nil, err
@@ -250,12 +312,16 @@ func hMediaAdd(s *desktopServer, p json.RawMessage) (any, error) {
 		thumb = b
 	}
 	id := src.NewItemID()
+	progressID := strings.TrimSpace(in.ID)
+	if progressID == "" {
+		progressID = id
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Hour)
 	defer cancel()
 	_, err := s.syncer.AddMedia(ctx, &s.media, in.Path, src.NewMedia{
-		ID: id, Name: in.Name, Mime: in.Mime, Thumb: thumb, Password: in.Password, Space: normalizeSpaceParam(in.Space),
+		ID: id, Name: in.Name, Mime: in.Mime, Thumb: thumb, Duration: in.Duration, Password: in.Password, Space: normalizeSpaceParam(in.Space),
 	}, func(phase string, done, total int) {
-		s.emit("media.progress", map[string]any{"id": id, "phase": phase, "done": done, "total": total})
+		s.emit("media.progress", map[string]any{"id": progressID, "phase": phase, "done": done, "total": total})
 	})
 	if err != nil {
 		return nil, mediaRPCError(err)
@@ -363,9 +429,19 @@ func hMediaExport(s *desktopServer, p json.RawMessage) (any, error) {
 	var in struct {
 		ID   string `json:"id"`
 		Path string `json:"path"`
+		// Dir saves the file under its own name in a folder and never replaces
+		// a file that is there: the app exports several files this way.
+		Dir string `json:"dir"`
 	}
 	if err := decodeParams(p, &in); err != nil {
 		return nil, err
+	}
+	if in.Dir != "" {
+		name, err := s.mediaFileName(in.ID)
+		if err != nil {
+			return nil, err
+		}
+		in.Path = freePath(in.Dir, name)
 	}
 	if strings.TrimSpace(in.Path) == "" {
 		return nil, rpcErr("invalid", "Choose where to save the file.")
@@ -376,5 +452,35 @@ func hMediaExport(s *desktopServer, p json.RawMessage) (any, error) {
 		return nil, mediaRPCError(err)
 	}
 	src.LogAction("MEDIA_EXPORTED", "Saved a Vault file to disk")
-	return map[string]any{}, nil
+	return map[string]any{"path": in.Path}, nil
+}
+
+func (s *desktopServer) mediaFileName(id string) (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.requireUnlocked(); err != nil {
+		return "", err
+	}
+	it, ok := s.vault.MediaItem(id)
+	if !ok {
+		return "", mediaRPCError(src.ErrMediaNotFound)
+	}
+	if it.FileName == "" {
+		return it.Name, nil
+	}
+	return it.FileName, nil
+}
+
+// freePath is a path for name in dir that no file has yet: "a.jpg", then
+// "a (2).jpg".
+func freePath(dir, name string) string {
+	name = filepath.Base(name)
+	ext := filepath.Ext(name)
+	path := filepath.Join(dir, name)
+	for n := 2; ; n++ {
+		if _, err := os.Lstat(path); err != nil {
+			return path
+		}
+		path = filepath.Join(dir, fmt.Sprintf("%s (%d)%s", strings.TrimSuffix(name, ext), n, ext))
+	}
 }

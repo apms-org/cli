@@ -619,6 +619,13 @@ func checkItems(v *Vault, items []*wtItem, now time.Time, eligible map[string]in
 				eligible["expiring"]++
 				add(expiryFinding(it, "This card", t, now, 30))
 			}
+		case "photo", "video", "audio", "file":
+			if m, ok := v.mediaByID(it.ref.ID); ok {
+				if t, ok := ParseExpiry(m.e.Expiry); ok {
+					eligible["expiring"]++
+					add(expiryFinding(it, "This file", t, now, 30))
+				}
+			}
 		case "document":
 			if t, ok := ParseExpiry(v.Documents[it.ref.Index].Expiry); ok {
 				eligible["expiring"]++

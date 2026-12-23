@@ -9,8 +9,6 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
-
-	src "github.com/aaravmaloo/apm/src"
 )
 
 // A file browser in the terminal for 'pm vault add' when no system dialog
@@ -18,10 +16,9 @@ import (
 // marks several files, Backspace goes up, . shows hidden files, Esc cancels.
 
 type pickerEntry struct {
-	name  string
-	dir   bool
-	media bool
-	size  int64
+	name string
+	dir  bool
+	size int64
 }
 
 type filePickerModel struct {
@@ -64,10 +61,6 @@ func (m *filePickerModel) load() {
 		pe := pickerEntry{name: e.Name(), dir: e.IsDir()}
 		if info, err := os.Stat(filepath.Join(m.dir, e.Name())); err == nil {
 			pe.dir, pe.size = info.IsDir(), info.Size()
-		}
-		if !pe.dir {
-			_, merr := src.MediaTypeFor(src.MimeForFileName(pe.name))
-			pe.media = merr == nil
 		}
 		m.entries = append(m.entries, pe)
 	}
@@ -172,10 +165,8 @@ func (m filePickerModel) View() string {
 		switch {
 		case e.dir:
 			line = pickerDirStyle.Render(e.name + "/")
-		case e.media:
-			line = e.name + "  " + pickerMutedStyle.Render(humanSize(int(e.size)))
 		default:
-			line = pickerMutedStyle.Render(e.name)
+			line = e.name + "  " + pickerMutedStyle.Render(humanSize(int(e.size)))
 		}
 		if i == m.cursor {
 			line = pickerCursorStyle.Render(">") + " " + line

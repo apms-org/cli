@@ -151,12 +151,24 @@ const DefaultStreamIdle = 65 * time.Second
 // errStreamIdle ends a stream that went silent.
 var errStreamIdle = errors.New("the event stream went silent")
 
+// sharedSyncTransport reuses warm TLS/HTTP2 connections across SyncAPI,
+// NeonAuth and R2 chunk transfers instead of Go's default 2 idle conns/host.
+var sharedSyncTransport = func() *http.Transport {
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr.MaxIdleConns = 32
+	tr.MaxIdleConnsPerHost = 16
+	tr.MaxConnsPerHost = 16
+	tr.IdleConnTimeout = 90 * time.Second
+	tr.ForceAttemptHTTP2 = true
+	return tr
+}()
+
 func NewSyncAPI(baseURL, deviceID string, token TokenFunc) *SyncAPI {
 	return &SyncAPI{
 		BaseURL:  strings.TrimRight(baseURL, "/"),
 		DeviceID: deviceID,
 		Token:    token,
-		HTTP:     &http.Client{Timeout: 2 * time.Minute},
+		HTTP:     &http.Client{Transport: sharedSyncTransport, Timeout: 2 * time.Minute},
 		Stream:   &http.Client{},
 	}
 }

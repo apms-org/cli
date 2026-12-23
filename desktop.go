@@ -181,6 +181,9 @@ func newDesktopCmd() *cobra.Command {
 }
 
 func newDesktopServer(out io.Writer) *desktopServer {
+	// The server resolves the offline copy itself (storagePath). Given the copy
+	// as its vault, it would treat it as vault.dat and delete it on sync.
+	vaultPath = homeVault()
 	abs, err := filepath.Abs(vaultPath)
 	if err == nil {
 		vaultPath = filepath.Clean(abs)
@@ -840,7 +843,6 @@ var defaultDesktopSettings = map[string]any{
 	"sessionTimeout": "60",
 	"inactivity":     "15",
 	"lockOnSleep":    true,
-	"clipboard":      "30",
 	"copyOnClick":    true,
 	"confirmDelete":  true,
 	"showTypeIcons":  true,
@@ -1095,7 +1097,7 @@ func (s *desktopServer) versionsFor(id string) []map[string]any {
 		return out
 	}
 	for _, ver := range s.vault.Desktop.Versions[id] {
-		out = append(out, map[string]any{"f": ver.F, "ts": ms(ver.TS)})
+		out = append(out, map[string]any{"f": ver.F, "ts": ms(ver.TS), "restored": ver.Restored})
 	}
 	return out
 }
@@ -1428,7 +1430,7 @@ var mcpTypeToItemType = map[string]string{
 	"wifi": "wifi", "recovery_code": "recovery", "certificate": "certificate", "banking": "banking", "document": "document",
 	"gov_id": "govid", "medical": "medical", "travel": "travel", "contact": "contact", "identity": "identity", "cloud": "cloud", "k8s_secret": "k8s",
 	"docker": "docker", "ssh_config": "ssh_config", "cicd": "cicd", "license": "license", "contract": "legal",
-	"audio": "audio", "video": "video", "photo": "photo",
+	"audio": "audio", "video": "video", "photo": "photo", "file": "file",
 }
 
 func mcpTxView(tx src.MCPTransaction) map[string]any {

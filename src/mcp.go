@@ -554,6 +554,7 @@ func ServeMCP(opts MCPServeOptions, vaultPath string, transport mcp.Transport) e
 		addSection("Audio Files", vault.AudioFiles, "Name")
 		addSection("Video Files", vault.VideoFiles, "Name")
 		addSection("Photo Files", vault.PhotoFiles, "Name")
+		addSection("Files", vault.OtherFiles, "Name")
 
 		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: sb.String()}}}, nil
 	})
@@ -629,7 +630,8 @@ func ServeMCP(opts MCPServeOptions, vaultPath string, transport mcp.Transport) e
 			searchIn(vault.Tokens, "Token", "Name") ||
 			searchIn(vault.AudioFiles, "Audio", "Name") ||
 			searchIn(vault.VideoFiles, "Video", "Name") ||
-			searchIn(vault.PhotoFiles, "Photo", "Name")
+			searchIn(vault.PhotoFiles, "Photo", "Name") ||
+			searchIn(vault.OtherFiles, "File", "Name")
 
 		if !found {
 			return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: "Entry not found"}}}, nil
@@ -716,6 +718,7 @@ func ServeMCP(opts MCPServeOptions, vaultPath string, transport mcp.Transport) e
 		searchSlice(vault.AudioFiles, "Audio")
 		searchSlice(vault.VideoFiles, "Video")
 		searchSlice(vault.PhotoFiles, "Photo")
+		searchSlice(vault.OtherFiles, "File")
 
 		if len(results) == 0 {
 			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "No matches found"}}}, nil

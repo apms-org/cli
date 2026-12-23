@@ -149,6 +149,7 @@ type Syncer struct {
 	locked       bool               // Stop was called and Start not since
 	watch        *syncConfig        // the listener's credentials while locked
 	streamCancel context.CancelFunc // ends the open stream (to reconnect)
+	streamOpen   bool               // the event stream is connected
 
 	cycleMu sync.Mutex
 
@@ -555,9 +556,21 @@ func (s *Syncer) Kick(delay time.Duration) {
 }
 
 const (
+	// syncFallbackInterval is how often to sync without an event stream.
 	syncFallbackInterval = 5 * time.Minute
-	syncMaxBackoff       = 5 * time.Minute
+	// syncConnectedInterval is how often to sync while the event stream is
+	// connected and announces every change. Each sync wakes the server's
+	// database, so this stays rare.
+	syncConnectedInterval = 3 * time.Hour
+	syncMaxBackoff        = 5 * time.Minute
 )
+
+// fallbackDue reports whether a fallback tick should sync.
+func (s *Syncer) fallbackDue(now time.Time) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return !s.streamOpen || now.Sub(s.lastSync) >= syncConnectedInterval
+}
 
 func (s *Syncer) loop(ctx context.Context, kick chan time.Duration) {
 	timer := time.NewTimer(time.Hour)
@@ -596,8 +609,10 @@ func (s *Syncer) loop(ctx context.Context, kick chan time.Duration) {
 			}
 		case <-timer.C:
 			run()
-		case <-fallback.C:
-			run()
+		case now := <-fallback.C:
+			if s.fallbackDue(now) {
+				run()
+			}
 		}
 	}
 }
@@ -974,6 +989,12 @@ func (s *Syncer) setWatch(w *syncConfig) {
 	s.mu.Unlock()
 }
 
+func (s *Syncer) setStreamOpen(open bool) {
+	s.mu.Lock()
+	s.streamOpen = open
+	s.mu.Unlock()
+}
+
 func (s *Syncer) isLocked() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -1002,10 +1023,16 @@ func (s *Syncer) listen(ctx context.Context, wake chan struct{}) {
 		opened := false
 		err := api.EventsOpen(sctx, func() {
 			opened = true
-			// Catch up on sign-in requests made while this device wasn't
-			// listening (asleep, locked, closed, or a dropped stream).
+			s.setStreamOpen(true)
+			// Catch up on changes and sign-in requests made while this
+			// device wasn't listening (asleep, locked, closed, or a dropped
+			// stream).
+			if !locked {
+				s.Kick(0)
+			}
 			go s.catchUpPending(sctx, api, deviceID)
 		}, func(ev SyncEvent) { s.onServerEvent(deviceID, ev) })
+		s.setStreamOpen(false)
 		ended := sctx.Err() != nil
 		scancel()
 		s.mu.Lock()

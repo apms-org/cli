@@ -146,6 +146,54 @@ func TestSyncCatchUpOnReconnect(t *testing.T) {
 	pendingEvent(t, events, 5*time.Second)
 }
 
+// While the stream is connected the fallback sync is rare; without it, every
+// tick syncs.
+func TestSyncFallbackDue(t *testing.T) {
+	now := time.Now()
+	s := &Syncer{lastSync: now.Add(-time.Hour)}
+	if !s.fallbackDue(now) {
+		t.Fatal("no stream: every tick should sync")
+	}
+	s.setStreamOpen(true)
+	if s.fallbackDue(now) {
+		t.Fatal("connected and synced an hour ago: should wait")
+	}
+	if !s.fallbackDue(now.Add(syncConnectedInterval)) {
+		t.Fatal("connected for longer than the interval: should sync")
+	}
+}
+
+// Changes made while the stream was down are pulled as soon as it connects
+// again, not at the next fallback.
+func TestSyncOnReconnect(t *testing.T) {
+	t.Setenv("APM_STATE_DIR", t.TempDir())
+	syncfake.New(t)
+	_, sa := newTestDevice(t, "reconnect master password", "Mac", nil)
+	if err := sa.SignUp(context.Background(), "reconnect@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	state := func() (bool, time.Time) {
+		sa.mu.Lock()
+		defer sa.mu.Unlock()
+		return sa.streamOpen, sa.lastSync
+	}
+	waitFor := func(what string, ok func() bool) {
+		t.Helper()
+		for deadline := time.Now().Add(5 * time.Second); !ok(); time.Sleep(10 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatal(what)
+			}
+		}
+	}
+	sa.Start()
+	defer sa.Close()
+	waitFor("never connected", func() bool { open, last := state(); return open && !last.IsZero() })
+	time.Sleep(300 * time.Millisecond) // let the first syncs finish
+	_, before := state()
+	sa.relisten()
+	waitFor("no sync after reconnecting", func() bool { _, last := state(); return last.After(before) })
+}
+
 // A stream that goes silent (no pings: the connection died) is ended so
 // the listener reconnects.
 func TestEventsSilentStreamEnds(t *testing.T) {

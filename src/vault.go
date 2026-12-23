@@ -43,7 +43,13 @@ const CurrentVersion = 4
 // 5: Vault media: per-file passwords, object storage refs and the Vault
 // lock. Stamped only while the vault uses one: an older pm would drop them
 // and leave the file unreadable.
-const VaultFormatRevision = 5
+// 6: Vault files that are not photos, videos or audio, and tags and expiry
+// dates on Vault files. Stamped only while the vault holds one.
+const VaultFormatRevision = 6
+
+// vaultRevisionWithMedia is the revision stamped on a vault that uses the
+// revision 5 media data and holds no other files.
+const vaultRevisionWithMedia = 5
 
 // vaultRevisionWithIdentities is the revision stamped on a vault with
 // identities and no media that needs revision 5.
@@ -60,8 +66,10 @@ const vaultRevisionWithoutSync = 2
 // neededFormatRevision is the revision this vault's data needs.
 func (v *Vault) neededFormatRevision() int {
 	switch {
-	case v.usesMediaFormat():
+	case v.usesFileFields():
 		return VaultFormatRevision
+	case v.usesMediaFormat():
+		return vaultRevisionWithMedia
 	case len(v.Identities) > 0:
 		return vaultRevisionWithIdentities
 	case v.Sync != nil:
@@ -476,7 +484,7 @@ type RecoveryData struct {
 	LockoutAfter int `json:"lockout_after,omitempty"`
 }
 
-// MediaEntry is a photo, video or audio file. AudioEntry, VideoEntry and
+// MediaEntry is a Vault file. AudioEntry, VideoEntry, FileEntry and
 // PhotoEntry share its layout, so a pointer to one converts to *MediaEntry.
 //
 // Content holds the bytes inline (a vault without an account): plaintext, or
@@ -498,6 +506,13 @@ type MediaEntry struct {
 	AddedAt string    `json:"addedAt,omitempty"`
 	Remote  *MediaRef `json:"remote,omitempty"`
 	Lock    *FileLock `json:"lock,omitempty"`
+
+	// Duration is a video's or a recording's length in seconds, when the app
+	// that added it knew.
+	Duration float64 `json:"duration,omitempty"`
+
+	Tags   []string `json:"tags,omitempty"`
+	Expiry string   `json:"expiry,omitempty"`
 }
 
 type AudioEntry MediaEntry
@@ -506,7 +521,11 @@ type VideoEntry MediaEntry
 
 type PhotoEntry MediaEntry
 
+// FileEntry is any other file: a PDF, an archive, a binary.
+type FileEntry MediaEntry
+
 type Vault struct {
+	restoring                  bool                   // set while RestoreItemVersion runs
 	Salt                       []byte                 `json:"salt"`
 	SecurityLevel              int                    `json:"security_level"` // 1-3
 	Entries                    []Entry                `json:"entries"`
@@ -525,6 +544,7 @@ type Vault struct {
 	AudioFiles                 []AudioEntry           `json:"audio_files"`
 	VideoFiles                 []VideoEntry           `json:"video_files"`
 	PhotoFiles                 []PhotoEntry           `json:"photo_files"`
+	OtherFiles                 []FileEntry            `json:"other_files,omitempty"`
 	GovIDs                     []GovIDEntry           `json:"gov_ids"`
 	MedicalRecords             []MedicalRecordEntry   `json:"medical_records"`
 	TravelDocs                 []TravelEntry          `json:"travel_docs"`
@@ -780,6 +800,9 @@ func DecryptVault(data []byte, masterPassword string, costMultiplier int) (*Vaul
 	}
 	if err == nil {
 		v.prepareLoadedVault()
+		if !v.IsNewerFormat() && v.moveDocuments() > 0 {
+			v.NeedsRepair = true
+		}
 	}
 	return v, err
 }
@@ -1596,7 +1619,7 @@ func (v *Vault) logHistory(action, category, identifier string) {
 	v.History = append(v.History, entry)
 
 	switch action {
-	case "ADD", "EDIT":
+	case "ADD", "EDIT", "RESTORE":
 		v.TouchSecretTelemetry(category, identifier, true)
 	case "GET", "VIEW":
 		v.TouchSecretTelemetry(category, identifier, false)
@@ -2394,6 +2417,11 @@ func (v *Vault) SearchAll(query string) []SearchResult {
 	for _, e := range v.Documents {
 		if matchSpace(e.Space) && (query == "" || strings.Contains(strings.ToLower(e.Name), query)) {
 			results = append(results, SearchResult{"Document", e.Name, e, e.Space})
+		}
+	}
+	for _, e := range v.OtherFiles {
+		if matchSpace(e.Space) && (query == "" || strings.Contains(strings.ToLower(e.Name), query)) {
+			results = append(results, SearchResult{"File", e.Name, e, e.Space})
 		}
 	}
 	for _, e := range v.AudioFiles {

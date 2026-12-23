@@ -789,7 +789,7 @@ func (s *desktopServer) bridgeStatusView() map[string]any {
 	res := map[string]any{
 		"unlocked":    unlocked,
 		"readonly":    unlocked && s.isReadonly(),
-		"exists":      src.VaultExists(s.vaultPath),
+		"exists":      src.VaultExists(s.vaultPath) || src.HasCloudPointer(s.vaultPath),
 		"name":        "",
 		"version":     Version,
 		"items":       0,
@@ -814,7 +814,7 @@ func (s *desktopServer) bridgeStatusView() map[string]any {
 	res["name"] = s.vaultName()
 	res["items"] = len(s.vault.ItemRefs())
 	settings := map[string]any{}
-	for _, k := range []string{"clipboard", "inactivity", "sessionTimeout"} {
+	for _, k := range []string{"inactivity", "sessionTimeout"} {
 		settings[k] = defaultDesktopSettings[k]
 		if d := s.vault.Desktop; d != nil {
 			if v, ok := d.Settings[k]; ok {

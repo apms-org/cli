@@ -100,6 +100,13 @@ func main() {
 		Short: "Add a new entry to the vault interactively",
 		Args:  cobra.MaximumNArgs(1),
 		Run: func(cmd *cobra.Command, args []string) {
+			// An existing path goes straight to the Vault.
+			filePath := ""
+			if len(args) > 0 {
+				if st, err := os.Stat(args[0]); err == nil && !st.IsDir() {
+					filePath, args = args[0], []string{"file"}
+				}
+			}
 			masterPassword, vault, readonly, err := src_unlockVault()
 			if err != nil {
 				fmt.Println(err)
@@ -140,7 +147,7 @@ func main() {
 					return "9"
 				case "10", "bank", "banking":
 					return "10"
-				case "11", "document", "doc", "file":
+				case "11", "document", "doc", "file", "23", "audio", "24", "video", "25", "photo", "image", "picture":
 					return "11"
 				case "12", "governmentid", "govid":
 					return "12"
@@ -164,12 +171,6 @@ func main() {
 					return "21"
 				case "22", "legal", "legalcontract":
 					return "22"
-				case "23", "audio":
-					return "23"
-				case "24", "video":
-					return "24"
-				case "25", "photo", "image", "picture":
-					return "25"
 				case "26", "identity":
 					return "26"
 				default:
@@ -181,7 +182,7 @@ func main() {
 				choice = resolveAddChoice(args[0])
 				if choice == "" {
 					color.Red("Unknown add type '%s'.", args[0])
-					color.Yellow("Try: password, totp, token, note, apikey, sshkey, wifi, recoverycodes, certificate, banking, document, govid, medicalrecord, traveldoc, contact, identity, cloudcredentials, kubernetes, dockerregistry, sshconfig, cicdsecret, softwarelicense, legalcontract, audio, video, photo")
+					color.Yellow("Try: password, totp, token, note, apikey, sshkey, wifi, recoverycodes, certificate, banking, govid, medicalrecord, traveldoc, contact, identity, cloudcredentials, kubernetes, dockerregistry, sshconfig, cicdsecret, softwarelicense, legalcontract, file, or a path to a file")
 					return
 				}
 			} else {
@@ -248,22 +249,13 @@ func main() {
 					}
 				case "3":
 					color.HiCyan("\n--- MEDIA & FILES ---")
-					fmt.Println("1. Document")
-					fmt.Println("2. Audio")
-					fmt.Println("3. Video")
-					fmt.Println("4. Photo")
-					fmt.Println("5. Secure Note")
+					fmt.Println("1. File")
+					fmt.Println("2. Secure Note")
 					sub := promptLine("\nSelect item: ")
 					switch sub {
 					case "1":
 						choice = "11"
 					case "2":
-						choice = "23"
-					case "3":
-						choice = "24"
-					case "4":
-						choice = "25"
-					case "5":
 						choice = "4"
 					}
 				case "4":
@@ -446,28 +438,9 @@ func main() {
 					return
 				}
 			case "11":
-				name := promptLine("Document Name: ")
-				path := promptLine("Path to File: ")
-				content, err := os.ReadFile(path)
-				if err != nil {
-					color.Red("Error reading file: %v\n", err)
-					return
-				}
-				docPass, _ := promptPassword("Create a password for this document: ")
-				tagsRaw := promptLine("Tags (comma separated): ")
-				var tags []string
-				if tagsRaw != "" {
-					tags = strings.Split(tagsRaw, ",")
-					for i := range tags {
-						tags[i] = strings.TrimSpace(tags[i])
-					}
-				}
-				exp := promptLine("Expiry Date (e.g. YYYY-MM-DD, blank if none): ")
-				if err := vault.AddDocument(name, filepath.Base(path), content, docPass, tags, exp); err != nil {
-					color.Red("Error: %v\n", err)
-					return
-				}
-				color.HiYellow("Document stored successfully and safely. Please delete the original file: %s\n", path)
+				h := &cliSyncHost{v: vault, pass: masterPassword}
+				promptAddToVault(h, newCLISyncer(h), filePath)
+				return
 			case "12":
 				tType := promptLine("Type (Passport/Driver's License/Voter ID): ")
 				num := promptLine("ID Number: ")
@@ -607,45 +580,6 @@ func main() {
 					color.Red("Error: %v\n", err)
 					return
 				}
-			case "23":
-				name := promptLine("Audio Name: ")
-				path := promptLine("Path to File: ")
-				content, err := os.ReadFile(path)
-				if err != nil {
-					color.Red("Error reading file: %v\n", err)
-					return
-				}
-				if err := vault.AddAudio(name, filepath.Base(path), content); err != nil {
-					color.Red("Error: %v\n", err)
-					return
-				}
-				color.HiYellow("Audio stored successfully.\n")
-			case "24":
-				name := promptLine("Video Name: ")
-				path := promptLine("Path to File: ")
-				content, err := os.ReadFile(path)
-				if err != nil {
-					color.Red("Error reading file: %v\n", err)
-					return
-				}
-				if err := vault.AddVideo(name, filepath.Base(path), content); err != nil {
-					color.Red("Error: %v\n", err)
-					return
-				}
-				color.HiYellow("Video stored successfully.\n")
-			case "25":
-				name := promptLine("Photo Name: ")
-				path := promptLine("Path to File: ")
-				content, err := os.ReadFile(path)
-				if err != nil {
-					color.Red("Error reading file: %v\n", err)
-					return
-				}
-				if err := vault.AddPhoto(name, filepath.Base(path), content); err != nil {
-					color.Red("Error: %v\n", err)
-					return
-				}
-				color.HiYellow("Photo stored successfully.\n")
 			default:
 				color.Red("Invalid selection.\n")
 				return
@@ -2385,14 +2319,6 @@ func saveVaultState(vault *src.Vault, masterPassword string) error {
 	return src.SaveVault(vaultPath, data)
 }
 
-func copyToClipboardWithExpiry(text string) {
-	if text == "" {
-		return
-	}
-	copyToClipboard(text)
-	color.Green("Secret copied to clipboard.")
-}
-
 func copyToClipboard(text string) {
 	var cmd *exec.Cmd
 	if runtime.GOOS == "windows" {
@@ -3443,6 +3369,10 @@ func displayQuicklook(v *src.Vault, res src.SearchResult) {
 			return
 		}
 		fmt.Println(preview)
+	case "File":
+		f := res.Data.(src.FileEntry)
+		fmt.Printf("Quicklook: File/%s (%s)\n", f.Name, f.FileName)
+		fmt.Printf("Size: %s\n", humanSize(int(f.Size)))
 	case "Audio":
 		a := res.Data.(src.AudioEntry)
 		fmt.Printf("Quicklook: Audio/%s (%s)\n", a.Name, a.FileName)
@@ -3533,6 +3463,8 @@ func resultTypeToHistoryCategory(resultType string) string {
 		return "BANKING"
 	case "Document":
 		return "DOCUMENT"
+	case "File":
+		return "FILE"
 	case "Audio":
 		return "AUDIO"
 	case "Video":
@@ -3627,7 +3559,7 @@ func displayEntryMetadata(v *src.Vault, res src.SearchResult) {
 			if h.Timestamp.After(lastAccessed) {
 				lastAccessed = h.Timestamp
 			}
-		case "EDIT":
+		case "EDIT", "RESTORE":
 			editCount++
 			if h.Timestamp.After(lastUpdated) {
 				lastUpdated = h.Timestamp
@@ -3762,14 +3694,26 @@ func displayEntry(v *src.Vault, res src.SearchResult, showPass, promptCopy bool)
 	switch d := res.Data.(type) {
 	case src.DocumentEntry:
 		open = func() { openSecureDocument(d) }
+	case src.FileEntry:
+		open = func() { openVaultEntry(src.MediaEntry(d)) }
 	case src.AudioEntry:
-		open = func() { openTempMediaFile(d.FileName, d.Content) }
+		open = func() { openVaultEntry(src.MediaEntry(d)) }
 	case src.VideoEntry:
-		open = func() { openTempMediaFile(d.FileName, d.Content) }
+		open = func() { openVaultEntry(src.MediaEntry(d)) }
 	case src.PhotoEntry:
-		open = func() { openTempMediaFile(d.FileName, d.Content) }
+		open = func() { openVaultEntry(src.MediaEntry(d)) }
 	}
 	copyMenu(copies, open)
+}
+
+// openVaultEntry opens a file kept inside the vault as it is. One in APM Sync
+// or with its own password goes through pm vault open.
+func openVaultEntry(e src.MediaEntry) {
+	if e.Lock != nil || len(e.Content) == 0 {
+		color.Yellow("Open it with: pm vault open %q", e.Name)
+		return
+	}
+	openTempMediaFile(e.FileName, e.Content)
 }
 
 func openSecureDocument(d src.DocumentEntry) {
@@ -3837,6 +3781,8 @@ func deleteEntryByResult(v *src.Vault, res src.SearchResult) bool {
 		return v.DeleteBankingItem(res.Identifier)
 	case "Document":
 		return v.DeleteDocument(res.Identifier)
+	case "File":
+		return v.DeleteOtherFile(res.Identifier)
 	case "Audio":
 		return v.DeleteAudio(res.Identifier)
 	case "Video":

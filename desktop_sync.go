@@ -763,11 +763,10 @@ func hAccountDismissNotice(s *desktopServer, p json.RawMessage) (any, error) {
 }
 
 // unlockCloudWithPassword unlocks a cloud-only device. It opens the offline
-// copy when the password opens it, then syncs; without a copy (or when the
-// master password was changed on another device) it rebuilds the vault from
-// the server. When the server can't be reached the offline copy is used and
-// the result says offline: true. Called with s.mu held; it lets go of s.mu
-// during network calls and holds it again before returning.
+// copy when the password opens it and syncs in the background; without a copy
+// (or when the master password was changed on another device) it rebuilds the
+// vault from the server. Called with s.mu held; it lets go of s.mu during
+// network calls and holds it again before returning.
 func (s *desktopServer) unlockCloudWithPassword(password string) (map[string]any, error) {
 	ptr, ok := src.LoadCloudPointer(s.vaultPath)
 	if !ok {
@@ -779,17 +778,9 @@ func (s *desktopServer) unlockCloudWithPassword(password string) (map[string]any
 			if v.Sync != nil {
 				v.Sync.CloudOnly = true
 			}
-			res := s.finishUnlock(password, v, "APM Sync", true)
-			s.mu.Unlock()
-			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-			serr := s.syncer.SyncNow(ctx)
-			cancel()
-			s.mu.Lock()
-			res["offline"] = isOfflineError(serr)
-			if s.unlocked() {
-				res["snapshot"] = s.snapshot()
-			}
-			return res, nil
+			// finishUnlock starts the sync; the app hears of changes by event,
+			// so the unlock doesn't wait for the server.
+			return s.finishUnlock(password, v, "APM Sync", true), nil
 		}
 	}
 	s.mu.Unlock()

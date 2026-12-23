@@ -16,7 +16,7 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// pm vault: the Vault (photos, videos, audio) from the terminal. Without an
+// pm vault: the Vault (any file) from the terminal. Without an
 // account files stay inside the vault; with one they are encrypted and kept
 // in APM Sync.
 
@@ -31,6 +31,11 @@ type vaultSession struct {
 // for the master password or the Vault password.
 func openVaultSession(write bool) *vaultSession {
 	h, sy := cliSyncer(write)
+	return unlockedVaultSession(h, sy)
+}
+
+// unlockedVaultSession opens the Vault gate of an already unlocked vault.
+func unlockedVaultSession(h *cliSyncHost, sy *src.Syncer) *vaultSession {
 	vs := &vaultSession{h: h, sy: sy, m: &src.MediaSession{}}
 	lock := h.v.MediaLock
 	switch lock.LockMode() {
@@ -169,8 +174,8 @@ func printVaultList(vs *vaultSession) {
 func newVaultCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "vault",
-		Short: "Your private photos, videos and audio",
-		Long: "The Vault keeps photos, videos and audio encrypted. Without an APM account they stay inside your vault file; " +
+		Short: "Your private photos, videos and files",
+		Long: "The Vault keeps any file encrypted: photos, videos, audio, PDFs, archives and binaries. Without an APM account they stay inside your vault file; " +
 			"with one they are encrypted on this device and stored in APM Sync (500 MB).\n\n" +
 			"The Vault lock ('pm vault lock') asks for a password before showing the Vault. It only hides the Vault: " +
 			"files stay readable with your master password. A file password ('pm vault passwd') encrypts one file with its own password.",
@@ -191,11 +196,11 @@ func newVaultCmd() *cobra.Command {
 		},
 	}
 
-	var addName string
+	var addName, addTags, addExpiry string
 	var addPassword, noGUI bool
 	add := &cobra.Command{
 		Use:   "add [path...]",
-		Short: "Add photos, videos or audio files",
+		Short: "Add files",
 		Long:  "Add files to the Vault. Without a path, pm opens a file picker: the system's own, or one in the terminal when there is no display (over SSH) or with --no-gui.",
 		Run: func(cmd *cobra.Command, args []string) {
 			paths := args
@@ -218,26 +223,12 @@ func newVaultCmd() *cobra.Command {
 			if addPassword {
 				filePassword = promptNewPassword("File password: ")
 			}
-			ctx, cancel := vaultCtx()
-			defer cancel()
-			for _, p := range paths {
-				label := filepath.Base(p)
-				_, err := vs.sy.AddMedia(ctx, vs.m, p, src.NewMedia{Name: addName, Password: filePassword}, func(phase string, done, total int) {
-					if total > 1 {
-						fmt.Printf("\r%s: %s %d%%", label, phase, done*100/total)
-					}
-				})
-				if err != nil {
-					fmt.Println()
-					vaultFail(err)
-				}
-				fmt.Print("\r\033[K")
-				color.Green("Added %s.", label)
-			}
-			vs.pushed()
+			addToVault(vs, paths, src.NewMedia{Name: addName, Password: filePassword, Tags: splitTags(addTags), Expiry: addExpiry})
 		},
 	}
 	add.Flags().StringVar(&addName, "name", "", "Name to show in the Vault (one file only)")
+	add.Flags().StringVar(&addTags, "tags", "", "Tags, comma separated")
+	add.Flags().StringVar(&addExpiry, "expiry", "", "Expiry date, YYYY-MM-DD")
 	add.Flags().BoolVar(&addPassword, "password", false, "Encrypt the file with its own password (asked for)")
 	add.Flags().BoolVar(&noGUI, "no-gui", false, "Use the file picker in the terminal")
 

@@ -7,13 +7,11 @@ import (
 
 func TestRunCleanupNoIssues(t *testing.T) {
 	v := &Vault{
-		Spaces:                     []string{"default"},
-		Entries:                    []Entry{{Account: "test", Username: "user", Password: "pass"}},
-		AutocompleteWindowDisabled: true,
+		Spaces:  []string{"default"},
+		Entries: []Entry{{Account: "test", Username: "user", Password: "pass"}},
 	}
 
 	issues := RunCleanup(v)
-	// A vault with AutocompleteWindowDisabled=true and no other problems should have 0 issues
 	for _, iss := range issues {
 		t.Errorf("unexpected issue: [%s] %s", iss.Section, iss.Message)
 	}

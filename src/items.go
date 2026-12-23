@@ -51,6 +51,9 @@ type TrashedItem struct {
 type ItemVersion struct {
 	F  map[string]any `json:"f"`
 	TS time.Time      `json:"ts"`
+	// Restored marks that the change which replaced these values put back an
+	// earlier version.
+	Restored bool `json:"restored,omitempty"`
 }
 
 type DesktopState struct {
@@ -109,6 +112,7 @@ var ItemTypes = []ItemTypeSpec{
 	{ID: "photo", VaultField: "PhotoFiles", JSONKey: "photo_files", TitleField: "Name", TitleKey: "name", Category: "PHOTO", Media: true},
 	{ID: "audio", VaultField: "AudioFiles", JSONKey: "audio_files", TitleField: "Name", TitleKey: "name", Category: "AUDIO", Media: true},
 	{ID: "video", VaultField: "VideoFiles", JSONKey: "video_files", TitleField: "Name", TitleKey: "name", Category: "VIDEO", Media: true},
+	{ID: "file", VaultField: "OtherFiles", JSONKey: "other_files", TitleField: "Name", TitleKey: "name", Category: "FILE", Media: true},
 }
 
 func ItemTypeByID(id string) (ItemTypeSpec, bool) {
@@ -421,7 +425,7 @@ func ItemFields(spec ItemTypeSpec, elem reflect.Value) map[string]any {
 
 // mediaOnlyKeys are MediaEntry fields the engine keeps up to date; field maps
 // neither show nor set them.
-var mediaOnlyKeys = []string{"mime", "size", "addedAt"}
+var mediaOnlyKeys = []string{"mime", "size", "addedAt", "duration"}
 
 // mediaEntryOf copies a photo, video or audio item into a MediaEntry.
 func mediaEntryOf(elem reflect.Value) (*MediaEntry, bool) {
@@ -432,6 +436,8 @@ func mediaEntryOf(elem reflect.Value) (*MediaEntry, bool) {
 	case VideoEntry:
 		m = MediaEntry(e)
 	case AudioEntry:
+		m = MediaEntry(e)
+	case FileEntry:
 		m = MediaEntry(e)
 	default:
 		return nil, false
@@ -745,6 +751,14 @@ func secretValue(f map[string]any, key string) string {
 	}
 }
 
+// RestoreItemVersion is UpdateItem for the fields of an earlier version; the
+// event log calls it a restore.
+func (v *Vault) RestoreItemVersion(id string, f map[string]any) (VaultItemRef, map[string]any, error) {
+	v.restoring = true
+	defer func() { v.restoring = false }()
+	return v.UpdateItem(id, f, nil)
+}
+
 func (v *Vault) UpdateItem(id string, f map[string]any, space *string) (VaultItemRef, map[string]any, error) {
 	ref, ok := v.FindItem(id)
 	if !ok {
@@ -791,7 +805,11 @@ func (v *Vault) UpdateItem(id string, f map[string]any, space *string) (VaultIte
 
 	newTelemetryID := v.telemetryIdentifier(spec, current)
 	v.moveTelemetry(spec.Category, oldTelemetryID, oldSpace, newTelemetryID, newSpace)
-	v.LogItemEvent("EDIT", spec, newTelemetryID, newSpace)
+	event := "EDIT"
+	if v.restoring {
+		event = "RESTORE"
+	}
+	v.LogItemEvent(event, spec, newTelemetryID, newSpace)
 	after := ItemFields(spec, current)
 	if spec.Secret != "" && secretValue(before, spec.Secret) != secretValue(after, spec.Secret) {
 		v.ensureSecretTelemetry()

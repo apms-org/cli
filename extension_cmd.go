@@ -290,7 +290,7 @@ func newExtensionLinkCmd() *cobra.Command {
 }
 
 func runExtensionLink(only, extraIDs []string, noWait bool) int {
-	if !src.VaultExists(vaultPath) {
+	if !src.VaultExists(vaultPath) && !src.HasCloudPointer(vaultPath) {
 		color.Red("No vault found at %s. Run 'pm setup' first.", vaultPath)
 		return 1
 	}
@@ -336,7 +336,7 @@ func runExtensionLink(only, extraIDs []string, noWait bool) int {
 		color.Red("No browser was linked.")
 		return 1
 	}
-	if err := writeJSONFile(nativeHostConfigFile(), nativeHostConfig{Vault: vaultPath, Path: binary, Linked: ms(time.Now()), Browsers: linked, IDs: ids}); err != nil {
+	if err := writeJSONFile(nativeHostConfigFile(), nativeHostConfig{Vault: homeVault(), Path: binary, Linked: ms(time.Now()), Browsers: linked, IDs: ids}); err != nil {
 		color.Red("Could not save the link settings: %v", err)
 		return 1
 	}

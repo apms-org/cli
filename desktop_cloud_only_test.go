@@ -49,6 +49,12 @@ func TestDesktopSyncCloudOnlyLifecycleAndCancel(t *testing.T) {
 	if status["exists"] != true || status["cloudOnly"] != true || status["cloudEmail"] != email {
 		t.Fatalf("unexpected locked cloud-only status: %+v", status)
 	}
+	sA.mu.Lock()
+	bridgeExists := sA.bridgeStatusView()["exists"]
+	sA.mu.Unlock()
+	if bridgeExists != true {
+		t.Fatal("extension bridge status must report a cloud-only vault as existing")
+	}
 
 	// 4. Unlock from cloud with master password -> item pulled into memory, still no local vault.dat.
 	mustRPC(t, sA, "vault.unlock", map[string]any{"password": pass})
@@ -128,5 +134,27 @@ func TestDesktopSyncCloudOnlyLifecycleAndCancel(t *testing.T) {
 	}
 	if !logA.has("account.delete.progress") {
 		t.Fatal("account.delete should report progress")
+	}
+}
+
+// pm resolves a cloud-only vault to its offline copy before a command runs.
+// The app's server must still get vault.dat, or it takes the copy for a local
+// vault, deletes it on sync and rebuilds from the server on the next start.
+func TestDesktopServerKeepsVaultPathOnCloudOnlyDevice(t *testing.T) {
+	dir := syncTestEnv(t)
+	home := filepath.Join(dir, "vault.dat")
+	if err := src.SaveCloudPointer(home, &src.CloudPointer{Email: "path@example.com"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := src.WriteCloudCache(home, []byte("offline copy")); err != nil {
+		t.Fatal(err)
+	}
+	oldPath, oldHome := vaultPath, homeVaultPath
+	t.Cleanup(func() { vaultPath, homeVaultPath = oldPath, oldHome })
+	homeVaultPath, vaultPath = home, src.ResolveVaultPath(home)
+
+	s := newDesktopServer(nil)
+	if s.vaultPath != home || s.storagePath() != src.CloudCachePath(home) {
+		t.Fatalf("vault %s, stored in %s", s.vaultPath, s.storagePath())
 	}
 }

@@ -321,7 +321,7 @@ func TestBridgeCLI_ServeSessionAndIdle(t *testing.T) {
 		t.Fatalf("serve should reuse the CLI session: %v", items)
 	}
 	time.Sleep(2500 * time.Millisecond)
-	p.waitFor(t, "Vault locked: No browser activity for 1s.")
+	p.waitFor(t, "Vault locked: Locked after 1 second idle.")
 	if st := b.ok("GET", "/api/status", nil); st["unlocked"] != false {
 		t.Fatalf("serve should lock after the idle timeout: %v", st)
 	}

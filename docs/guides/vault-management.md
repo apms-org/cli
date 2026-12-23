@@ -62,10 +62,6 @@ When results are returned, APM enters an interactive browser mode. Keyboard cont
 | ++m++      | View metadata (timestamps, trust score)  |
 | ++escape++ | Exit the browser                         |
 
-### Clipboard Expiry
-
-When you copy a secret to the clipboard, APM automatically clears it after a short timeout to prevent accidental exposure.
-
 ### Safe Display
 
 Sensitive fields are **hidden by default** in search results. To reveal them:

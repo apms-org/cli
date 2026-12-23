@@ -115,7 +115,7 @@ type NeonAuth struct {
 }
 
 func NewNeonAuth(baseURL string) *NeonAuth {
-	return &NeonAuth{BaseURL: strings.TrimRight(baseURL, "/"), HTTP: &http.Client{Timeout: 30 * time.Second}}
+	return &NeonAuth{BaseURL: strings.TrimRight(baseURL, "/"), HTTP: &http.Client{Transport: sharedSyncTransport, Timeout: 30 * time.Second}}
 }
 
 type authUser struct {

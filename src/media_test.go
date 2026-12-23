@@ -132,8 +132,8 @@ func TestDetectMediaMimeAndThumbnail(t *testing.T) {
 	if got := DetectMediaMime("noext", img[:512]); got != "image/png" {
 		t.Fatalf("sniffed mime: %q", got)
 	}
-	if _, err := MediaTypeFor("application/pdf"); err == nil {
-		t.Fatal("a PDF is not Vault media")
+	if MediaTypeFor("application/pdf") != "file" {
+		t.Fatal("a PDF should be a file")
 	}
 	thumb, err := MakeThumbnail(img)
 	if err != nil || len(thumb) == 0 || len(thumb) > 96<<10 {
@@ -180,8 +180,18 @@ func TestMediaLocalInline(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.AddMedia(ctx, &m, writeTemp(t, "notes.txt", []byte("hi")), NewMedia{}, nil); !errors.Is(err, ErrNotMedia) {
-		t.Fatalf("a text file is not media: %v", err)
+	note, err := s.AddMedia(ctx, &m, writeTemp(t, "notes.txt", []byte("hi")), NewMedia{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if it, _ := h.v.MediaItem(note); it.Type != "file" {
+		t.Fatalf("a text file's type: %q", it.Type)
+	}
+	if h.v.neededFormatRevision() != VaultFormatRevision {
+		t.Fatal("an older pm must open a vault with other files read-only")
+	}
+	if err := s.DeleteMedia(ctx, &m, note); err != nil {
+		t.Fatal(err)
 	}
 	// Same name again gets a suffix.
 	id2, err := s.AddMedia(ctx, &m, writeTemp(t, "Beach.png", img), NewMedia{}, nil)
@@ -285,7 +295,7 @@ func TestMediaLocalInline(t *testing.T) {
 		t.Fatalf("open gate: %v", err)
 	}
 	h.read(func(v *Vault) {
-		if v.neededFormatRevision() != VaultFormatRevision {
+		if v.neededFormatRevision() != vaultRevisionWithMedia {
 			t.Fatal("a vault with a Vault lock needs the media format revision")
 		}
 	})

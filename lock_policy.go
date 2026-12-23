@@ -176,6 +176,9 @@ func lockDurationText(d time.Duration) string {
 	if d <= 0 {
 		return "never"
 	}
+	if d < time.Minute {
+		return plural(int(d/time.Second), "second")
+	}
 	m := int(d / time.Minute)
 	if m > 24*60 && m%(24*60) == 0 {
 		return plural(m/(24*60), "day")

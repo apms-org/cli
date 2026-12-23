@@ -16,7 +16,7 @@ import (
 	"time"
 )
 
-// The Vault: photos, videos and audio (the shared contract). Without an
+// The Vault: any file; photos, videos and audio get their own type. Without an
 // account a file's bytes stay inside the vault (MediaEntry.Content). With
 // one they live in object storage as encrypted chunks and the item only
 // keeps the key, the chunk sizes and a thumbnail.
@@ -31,23 +31,24 @@ var (
 	ErrFileLocked = errors.New("this file has its own password")
 	// ErrMediaNotFound is an unknown media id.
 	ErrMediaNotFound = errors.New("that file is no longer in the Vault")
-	// ErrNotMedia is a file that is not a photo, video or audio file.
-	ErrNotMedia = errors.New("the Vault takes photos, videos and audio files")
 )
 
 // MediaItem is one Vault file as the app and pm list it.
 type MediaItem struct {
 	ID       string
-	Type     string // photo, video, audio
+	Type     string // photo, video, audio, file
 	Name     string
 	FileName string
 	Mime     string
 	Size     int64
+	Duration float64 // seconds, 0 when unknown
 	AddedAt  string
 	Thumb    []byte
 	Locked   bool
 	Remote   bool
 	Space    string
+	Tags     []string
+	Expiry   string
 }
 
 type mediaSlot struct {
@@ -65,6 +66,9 @@ func (v *Vault) mediaSlots() []mediaSlot {
 	}
 	for i := range v.AudioFiles {
 		out = append(out, mediaSlot{"audio", (*MediaEntry)(&v.AudioFiles[i])})
+	}
+	for i := range v.OtherFiles {
+		out = append(out, mediaSlot{"file", (*MediaEntry)(&v.OtherFiles[i])})
 	}
 	return out
 }
@@ -90,8 +94,8 @@ func (m mediaSlot) item() MediaItem {
 		size = int64(len(e.Content))
 	}
 	return MediaItem{
-		ID: e.ID, Type: m.typ, Name: e.Name, FileName: e.FileName, Mime: mime, Size: size,
-		AddedAt: e.AddedAt, Thumb: e.Thumb, Locked: e.Lock != nil, Remote: e.Remote != nil && len(e.Content) == 0, Space: e.Space,
+		ID: e.ID, Type: m.typ, Name: e.Name, FileName: e.FileName, Mime: mime, Size: size, Duration: e.Duration,
+		AddedAt: e.AddedAt, Thumb: e.Thumb, Locked: e.Lock != nil, Remote: e.Remote != nil && len(e.Content) == 0, Space: e.Space, Tags: e.Tags, Expiry: e.Expiry,
 	}
 }
 
@@ -135,44 +139,53 @@ func (v *Vault) usesMediaFormat() bool {
 }
 
 // MediaTypeFor is the item type for a MIME type.
-func MediaTypeFor(mime string) (string, error) {
+func MediaTypeFor(mime string) string {
 	switch {
 	case strings.HasPrefix(mime, "image/"):
-		return "photo", nil
+		return "photo"
 	case strings.HasPrefix(mime, "video/"):
-		return "video", nil
+		return "video"
 	case strings.HasPrefix(mime, "audio/"):
-		return "audio", nil
+		return "audio"
 	}
-	return "", ErrNotMedia
+	return "file"
 }
 
 // DetectMediaMime works out a file's MIME type from its extension, or its
 // first bytes when the extension says nothing useful.
 func DetectMediaMime(name string, head []byte) string {
 	byExt := MimeForFileName(name)
-	if _, err := MediaTypeFor(byExt); err == nil {
+	if byExt != "" && byExt != "application/octet-stream" {
 		return byExt
 	}
-	sniffed := strings.Split(http.DetectContentType(head), ";")[0]
-	if _, err := MediaTypeFor(sniffed); err == nil {
-		return sniffed
-	}
-	return byExt
+	return strings.Split(http.DetectContentType(head), ";")[0]
 }
 
-// ---- session: the gate, unlocked file keys and decrypted chunks ----
+// ---- session: the gate, unlocked file keys, decrypted chunks and URLs ----
 
-const mediaCacheChunks = 8
+const (
+	mediaCacheMaxBytes       = 64 << 20
+	mediaAddCacheMaxSize     = 16 << 20
+	mediaPrefetchMaxSize     = 4 << 20
+	mediaPrefetchWorkers     = 3
+	mediaInlineUploadWorkers = 3
+)
 
 // MediaSession is what the Vault remembers while the vault is unlocked: the
-// gate, keys unlocked with file passwords, and a few decrypted chunks.
+// gate, keys unlocked with file passwords, decrypted chunks (up to 64 MiB
+// LRU), short-lived presigned GET URLs and last known cloud usage.
 // Reset it when the vault locks.
 type MediaSession struct {
-	mu    sync.Mutex
-	open  bool
-	keys  map[string][]byte
-	cache []cachedChunk
+	mu         sync.Mutex
+	gen        uint64
+	open       bool
+	keys       map[string][]byte
+	cache      []cachedChunk
+	cacheBytes int64
+	urls       map[string]cachedMediaURL
+	inflight   map[string]*mediaChunkCall
+	usage      *MediaUsage
+	usageAt    time.Time
 }
 
 type cachedChunk struct {
@@ -180,10 +193,23 @@ type cachedChunk struct {
 	data []byte
 }
 
-// Reset forgets everything: the gate closes and keys and chunks are wiped.
+type cachedMediaURL struct {
+	url       MediaURL
+	expiresAt time.Time
+}
+
+type mediaChunkCall struct {
+	done chan struct{}
+	data []byte
+	err  error
+}
+
+// Reset forgets everything: the gate closes and keys, chunks, URLs and usage
+// are wiped.
 func (m *MediaSession) Reset() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.gen++
 	m.open = false
 	for _, k := range m.keys {
 		Wipe(k)
@@ -193,6 +219,44 @@ func (m *MediaSession) Reset() {
 		Wipe(c.data)
 	}
 	m.cache = nil
+	m.cacheBytes = 0
+	m.urls = nil
+	m.inflight = nil
+	m.usage = nil
+	m.usageAt = time.Time{}
+}
+
+func (m *MediaSession) generation() uint64 {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.gen
+}
+
+// Generation returns the session's current generation, which increments on Reset.
+func (m *MediaSession) Generation() uint64 { return m.generation() }
+
+// CachedUsage returns the last fetched cloud usage, if any.
+func (m *MediaSession) CachedUsage() (MediaUsage, time.Time, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.usage == nil {
+		return MediaUsage{}, time.Time{}, false
+	}
+	return *m.usage, m.usageAt, true
+}
+
+// SetUsage records cloud usage for the current session generation.
+func (m *MediaSession) SetUsage(gen uint64, u MediaUsage) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.gen != gen {
+		return false
+	}
+	changed := m.usage == nil || *m.usage != u
+	cp := u
+	m.usage = &cp
+	m.usageAt = time.Now()
+	return changed
 }
 
 // GateOpen reports whether the Vault may be listed and read.
@@ -232,7 +296,10 @@ func (m *MediaSession) cached(key string) []byte {
 	defer m.mu.Unlock()
 	for i, c := range m.cache {
 		if c.key == key {
-			m.cache = append(append([]cachedChunk{c}, m.cache[:i]...), m.cache[i+1:]...)
+			if i > 0 {
+				copy(m.cache[1:i+1], m.cache[:i])
+				m.cache[0] = c
+			}
 			return c.data
 		}
 	}
@@ -240,11 +307,68 @@ func (m *MediaSession) cached(key string) []byte {
 }
 
 func (m *MediaSession) store(key string, data []byte) {
+	m.storeIfGen(m.generation(), key, data)
+}
+
+func (m *MediaSession) storeIfGen(gen uint64, key string, data []byte) {
+	if int64(len(data)) > mediaCacheMaxBytes {
+		return
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.cache = append([]cachedChunk{{key, data}}, m.cache...)
-	if len(m.cache) > mediaCacheChunks {
-		m.cache = m.cache[:mediaCacheChunks]
+	if m.gen != gen {
+		return
+	}
+	for i, c := range m.cache {
+		if c.key == key {
+			m.cacheBytes -= int64(len(c.data))
+			m.cache = append(m.cache[:i], m.cache[i+1:]...)
+			break
+		}
+	}
+	m.cache = append([]cachedChunk{{key: key, data: data}}, m.cache...)
+	m.cacheBytes += int64(len(data))
+	for m.cacheBytes > mediaCacheMaxBytes && len(m.cache) > 1 {
+		last := m.cache[len(m.cache)-1]
+		m.cache = m.cache[:len(m.cache)-1]
+		m.cacheBytes -= int64(len(last.data))
+		Wipe(last.data)
+	}
+}
+
+func mediaURLKey(objectID string, index int) string {
+	return fmt.Sprintf("%s:%d", objectID, index)
+}
+
+func (m *MediaSession) cachedURL(objectID string, index int, now time.Time) (MediaURL, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	c, ok := m.urls[mediaURLKey(objectID, index)]
+	if !ok || !now.Add(mediaURLSafetyMargin).Before(c.expiresAt) {
+		return MediaURL{}, false
+	}
+	return c.url, true
+}
+
+func (m *MediaSession) storeURLs(objectID string, chunks []MediaURL, expiresAt time.Time) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.urls == nil {
+		m.urls = map[string]cachedMediaURL{}
+	}
+	for _, u := range chunks {
+		m.urls[mediaURLKey(objectID, u.Index)] = cachedMediaURL{url: u, expiresAt: expiresAt}
+	}
+}
+
+func (m *MediaSession) dropURLs(objectID string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	prefix := objectID + ":"
+	for k := range m.urls {
+		if strings.HasPrefix(k, prefix) {
+			delete(m.urls, k)
+		}
 	}
 }
 
@@ -341,35 +465,108 @@ func (s *Syncer) readRange(ctx context.Context, m *MediaSession, src *mediaSourc
 	first, last := int(offset/MediaChunkSize), int((end-1)/MediaChunkSize)
 	ref := hex.EncodeToString(src.fileRef)
 	chunks := make([][]byte, last-first+1)
-	missFrom, missTo := -1, -1
+
+	type waitItem struct {
+		idx  int
+		call *mediaChunkCall
+	}
+	var waits []waitItem
+	owned := map[int]*mediaChunkCall{}
+	ownFrom, ownTo := -1, -1
+
+	m.mu.Lock()
+	gen := m.gen
+	if m.inflight == nil {
+		m.inflight = map[string]*mediaChunkCall{}
+	}
 	for i := first; i <= last; i++ {
-		if c := m.cached(fmt.Sprintf("%s:%d", ref, i)); c != nil {
-			chunks[i-first] = c
+		k := fmt.Sprintf("%s:%d", ref, i)
+		found := false
+		for ci, c := range m.cache {
+			if c.key == k {
+				if ci > 0 {
+					copy(m.cache[1:ci+1], m.cache[:ci])
+					m.cache[0] = c
+				}
+				chunks[i-first] = c.data
+				found = true
+				break
+			}
+		}
+		if found {
 			continue
 		}
-		if missFrom < 0 {
-			missFrom = i
+		if call, ok := m.inflight[k]; ok {
+			waits = append(waits, waitItem{idx: i, call: call})
+			continue
 		}
-		missTo = i
+		call := &mediaChunkCall{done: make(chan struct{})}
+		m.inflight[k] = call
+		owned[i] = call
+		if ownFrom < 0 {
+			ownFrom = i
+		}
+		ownTo = i
 	}
-	if missFrom >= 0 {
-		cts, err := s.cipherChunks(ctx, src, missFrom, missTo)
+	m.mu.Unlock()
+
+	if len(owned) > 0 {
+		finishOwned := func(err error) {
+			m.mu.Lock()
+			for i, call := range owned {
+				if call.data == nil && call.err == nil {
+					call.err = err
+				}
+				k := fmt.Sprintf("%s:%d", ref, i)
+				if m.inflight != nil && m.inflight[k] == call {
+					delete(m.inflight, k)
+				}
+				close(call.done)
+			}
+			m.mu.Unlock()
+		}
+		cts, err := s.cipherChunks(ctx, m, src, ownFrom, ownTo, n)
 		if err != nil {
+			finishOwned(err)
 			return nil, err
 		}
+		var decryptErr error
 		for j, ct := range cts {
-			i := missFrom + j
-			if chunks[i-first] != nil {
+			i := ownFrom + j
+			call, isOwned := owned[i]
+			if !isOwned {
 				continue
 			}
 			p, err := OpenMediaChunk(src.key, src.fileRef, i, i == n-1, ct)
 			if err != nil {
-				return nil, err
+				call.err = err
+				if decryptErr == nil {
+					decryptErr = err
+				}
+				continue
 			}
-			m.store(fmt.Sprintf("%s:%d", ref, i), p)
+			call.data = p
+			m.storeIfGen(gen, fmt.Sprintf("%s:%d", ref, i), p)
 			chunks[i-first] = p
 		}
+		finishOwned(decryptErr)
+		if decryptErr != nil {
+			return nil, decryptErr
+		}
 	}
+
+	for _, w := range waits {
+		select {
+		case <-w.call.done:
+			if w.call.err != nil {
+				return nil, w.call.err
+			}
+			chunks[w.idx-first] = w.call.data
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+
 	out := make([]byte, 0, end-offset)
 	for j, c := range chunks {
 		start := int64(first+j) * MediaChunkSize
@@ -384,9 +581,9 @@ func (s *Syncer) readRange(ctx context.Context, m *MediaSession, src *mediaSourc
 }
 
 // cipherChunks returns the encrypted chunks from..to (inclusive).
-func (s *Syncer) cipherChunks(ctx context.Context, src *mediaSource, from, to int) ([][]byte, error) {
+func (s *Syncer) cipherChunks(ctx context.Context, m *MediaSession, src *mediaSource, from, to, totalChunks int) ([][]byte, error) {
 	if src.objectID != "" {
-		return s.fetchMediaChunks(ctx, src.objectID, from, to)
+		return s.fetchMediaChunks(ctx, m, src.objectID, from, to, totalChunks)
 	}
 	sizes := MediaCipherSizes(src.size)
 	var off int64
@@ -402,6 +599,73 @@ func (s *Syncer) cipherChunks(ctx context.Context, src *mediaSource, from, to in
 		off += sizes[i]
 	}
 	return out, nil
+}
+
+// PrefetchMedia warms the session RAM cache for unlocked remote files up to
+// mediaPrefetchMaxSize (chunk 0 / full file). Errors are ignored because
+// prefetch is best-effort.
+func (s *Syncer) PrefetchMedia(ctx context.Context, m *MediaSession, ids []string) {
+	if len(ids) == 0 {
+		return
+	}
+	seen := make(map[string]struct{}, len(ids))
+	var todo []*mediaSource
+	_ = s.host.UseVault(func(v *Vault, _ string) (bool, error) {
+		if !m.GateOpen(v.MediaLock) || !v.Sync.Approved() {
+			return false, nil
+		}
+		for _, raw := range ids {
+			id := normalizeItemID(raw)
+			if id == "" {
+				continue
+			}
+			if _, dup := seen[id]; dup {
+				continue
+			}
+			seen[id] = struct{}{}
+			slot, ok := v.mediaByID(id)
+			if !ok {
+				continue
+			}
+			e := slot.e
+			if e.Lock != nil || e.Remote == nil || len(e.Content) > 0 || e.Size <= 0 || e.Size > mediaPrefetchMaxSize {
+				continue
+			}
+			refKey := fmt.Sprintf("%s:0", hex.EncodeToString(e.Remote.FileRef))
+			if m.cached(refKey) != nil {
+				continue
+			}
+			src, err := m.source(slot)
+			if err != nil {
+				continue
+			}
+			todo = append(todo, src)
+		}
+		return false, nil
+	})
+	if len(todo) == 0 {
+		return
+	}
+	jobs := make(chan *mediaSource, len(todo))
+	for _, src := range todo {
+		jobs <- src
+	}
+	close(jobs)
+	workers := min(mediaPrefetchWorkers, len(todo))
+	var wg sync.WaitGroup
+	wg.Add(workers)
+	for w := 0; w < workers; w++ {
+		go func() {
+			defer wg.Done()
+			for src := range jobs {
+				if ctx.Err() != nil {
+					return
+				}
+				_, _ = s.readRange(ctx, m, src, 0, src.size)
+			}
+		}()
+	}
+	wg.Wait()
 }
 
 // ExportMedia writes a file's plaintext to path.
@@ -437,7 +701,10 @@ type NewMedia struct {
 	Mime     string // detected when empty
 	Space    string
 	Thumb    []byte // made here for images when empty
+	Duration float64
 	Password string // optional file password
+	Tags     []string
+	Expiry   string
 }
 
 // MediaProgress reports a long operation: phase, chunks done and total.
@@ -475,10 +742,7 @@ func (s *Syncer) AddMedia(ctx context.Context, m *MediaSession, path string, in 
 	if mime == "" {
 		mime = DetectMediaMime(path, head[:nh])
 	}
-	typ, err := MediaTypeFor(mime)
-	if err != nil {
-		return "", err
-	}
+	typ := MediaTypeFor(mime)
 
 	var remote bool
 	var params Argon2Params
@@ -506,6 +770,11 @@ func (s *Syncer) AddMedia(ctx context.Context, m *MediaSession, path string, in 
 		Size:     size,
 		AddedAt:  syncTimestamp(time.Now()),
 		Space:    in.Space,
+		Tags:     in.Tags,
+		Expiry:   in.Expiry,
+	}
+	if (typ == "video" || typ == "audio") && in.Duration > 0 {
+		e.Duration = in.Duration
 	}
 	e.Name = strings.TrimSpace(in.Name)
 	if e.Name == "" {
@@ -527,30 +796,59 @@ func (s *Syncer) AddMedia(ctx context.Context, m *MediaSession, path string, in 
 		}
 		return plain, nil
 	}
+	gen := m.generation()
+	var thumbDone chan struct{}
+	var thumbResult []byte
 	switch {
 	case e.Lock != nil:
 	case len(in.Thumb) > 0:
 		e.Thumb = in.Thumb
 	case typ == "photo" && size <= maxThumbSource:
 		if b, err := readAll(); err == nil {
-			e.Thumb, _ = MakeThumbnail(b)
+			if remote {
+				thumbDone = make(chan struct{})
+				go func() {
+					thumbResult, _ = MakeThumbnail(b)
+					close(thumbDone)
+				}()
+			} else {
+				e.Thumb, _ = MakeThumbnail(b)
+			}
 		}
 	}
 
 	n := MediaChunkCount(size)
 	if remote {
+		// Small/medium files (<= 16 MiB) are read once so upload chunks and
+		// the post-upload RAM cache avoid a second disk read.
+		if plain == nil && size <= mediaAddCacheMaxSize {
+			_, _ = readAll()
+		}
 		sizes := MediaCipherSizes(size)
-		buf := make([]byte, MediaChunkSize)
 		id, err := s.uploadMedia(ctx, sizes, func(i int) ([]byte, error) {
 			plainLen := sizes[i] - mediaChunkExtra
-			if _, err := f.ReadAt(buf[:plainLen], int64(i)*MediaChunkSize); err != nil && err != io.EOF {
+			start := int64(i) * MediaChunkSize
+			if plain != nil {
+				return SealMediaChunk(key, fileRef, i, i == n-1, plain[start:start+plainLen])
+			}
+			buf := make([]byte, plainLen)
+			defer Wipe(buf)
+			if _, err := f.ReadAt(buf, start); err != nil && err != io.EOF {
 				return nil, err
 			}
-			return SealMediaChunk(key, fileRef, i, i == n-1, buf[:plainLen])
+			return SealMediaChunk(key, fileRef, i, i == n-1, buf)
 		}, func(done, total int) { progress("uploading", done, total) })
-		Wipe(buf)
+		if thumbDone != nil {
+			<-thumbDone
+		}
 		if err != nil {
+			if plain != nil {
+				Wipe(plain)
+			}
 			return "", err
+		}
+		if thumbDone != nil {
+			e.Thumb = thumbResult
 		}
 		e.Remote = &MediaRef{ObjectID: id, FileRef: fileRef, Chunks: n, ChunkSizes: sizes}
 		if e.Lock == nil {
@@ -576,8 +874,22 @@ func (s *Syncer) AddMedia(ctx context.Context, m *MediaSession, path string, in 
 	if err != nil && e.Remote != nil {
 		_ = s.deleteRemoteMedia(ctx, e.Remote.ObjectID)
 	}
-	if err == nil && e.Lock != nil {
-		m.rememberKey(fileRef, key)
+	if err == nil {
+		if e.Lock != nil {
+			m.rememberKey(fileRef, key)
+		}
+		if remote && plain != nil && size > 0 && size <= mediaAddCacheMaxSize {
+			refHex := hex.EncodeToString(fileRef)
+			for i := 0; i < n; i++ {
+				start := int64(i) * MediaChunkSize
+				end := min(start+MediaChunkSize, size)
+				cp := append([]byte(nil), plain[start:end]...)
+				m.storeIfGen(gen, fmt.Sprintf("%s:%d", refHex, i), cp)
+			}
+		}
+	}
+	if remote && plain != nil {
+		Wipe(plain)
 	}
 	return id, err
 }
@@ -593,14 +905,7 @@ func (s *Syncer) insertMedia(typ string, e MediaEntry) (string, error) {
 		if e.ID == "" {
 			e.ID = NewItemID()
 		}
-		switch typ {
-		case "photo":
-			v.PhotoFiles = append(v.PhotoFiles, PhotoEntry(e))
-		case "video":
-			v.VideoFiles = append(v.VideoFiles, VideoEntry(e))
-		case "audio":
-			v.AudioFiles = append(v.AudioFiles, AudioEntry(e))
-		}
+		v.appendMedia(typ, e)
 		v.LogItemEvent("ADD", spec, e.Name, e.Space)
 		return true, nil
 	})
@@ -890,41 +1195,76 @@ func (s *Syncer) UploadInlineMedia(ctx context.Context, progress MediaProgress) 
 	}
 	moved := 0
 	var stale []string
-	for i, p := range todo {
-		progress("uploading", i, len(todo))
-		ref, err := s.uploadInline(ctx, p)
-		if err != nil {
-			return moved, err
-		}
-		ok := false
-		_ = s.host.UseVault(func(v *Vault, _ string) (bool, error) {
-			slot, found := v.mediaByID(p.id)
-			if !found || len(slot.e.Content) != len(p.content) {
-				return false, nil
-			}
-			e := slot.e
-			e.Remote, e.Content, e.Size, ok = ref, nil, p.size, true
-			if e.Mime == "" {
-				e.Mime = MimeForFileName(e.FileName)
-			}
-			if e.AddedAt == "" {
-				e.AddedAt = syncTimestamp(time.Now())
-			}
-			return true, nil
-		})
-		if !ok {
-			stale = append(stale, ref.ObjectID)
-			continue
-		}
-		if p.old != "" {
-			stale = append(stale, p.old)
-		}
-		moved++
+	var mu sync.Mutex
+	var firstErr error
+	uctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	progress("uploading", 0, len(todo))
+	jobs := make(chan pendingInline, len(todo))
+	for _, p := range todo {
+		jobs <- p
 	}
-	progress("uploading", len(todo), len(todo))
+	close(jobs)
+
+	workers := min(mediaInlineUploadWorkers, len(todo))
+	var wg sync.WaitGroup
+	wg.Add(workers)
+	for w := 0; w < workers; w++ {
+		go func() {
+			defer wg.Done()
+			for p := range jobs {
+				if uctx.Err() != nil {
+					return
+				}
+				ref, err := s.uploadInline(uctx, p)
+				if err != nil {
+					mu.Lock()
+					if firstErr == nil {
+						firstErr = err
+						cancel()
+					}
+					mu.Unlock()
+					return
+				}
+				ok := false
+				_ = s.host.UseVault(func(v *Vault, _ string) (bool, error) {
+					slot, found := v.mediaByID(p.id)
+					if !found || len(slot.e.Content) != len(p.content) {
+						return false, nil
+					}
+					e := slot.e
+					e.Remote, e.Content, e.Size, ok = ref, nil, p.size, true
+					if e.Mime == "" {
+						e.Mime = MimeForFileName(e.FileName)
+					}
+					if e.AddedAt == "" {
+						e.AddedAt = syncTimestamp(time.Now())
+					}
+					return true, nil
+				})
+				mu.Lock()
+				if !ok {
+					stale = append(stale, ref.ObjectID)
+				} else {
+					if p.old != "" {
+						stale = append(stale, p.old)
+					}
+					moved++
+					progress("uploading", moved, len(todo))
+				}
+				mu.Unlock()
+			}
+		}()
+	}
+	wg.Wait()
 	if len(stale) > 0 {
 		s.DeleteRemoteMedia(ctx, stale)
 	}
+	if firstErr != nil {
+		return moved, firstErr
+	}
+	progress("uploading", len(todo), len(todo))
 	return moved, nil
 }
 
@@ -984,7 +1324,7 @@ func (s *Syncer) DownloadRemoteMedia(ctx context.Context, progress MediaProgress
 	}
 	for i, f := range todo {
 		progress("downloading", i, len(todo))
-		cts, err := s.fetchMediaChunks(ctx, f.ref.ObjectID, 0, f.ref.Chunks-1)
+		cts, err := s.fetchMediaChunks(ctx, nil, f.ref.ObjectID, 0, f.ref.Chunks-1, f.ref.Chunks)
 		if err != nil {
 			return err
 		}

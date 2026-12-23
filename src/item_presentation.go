@@ -276,6 +276,12 @@ var ItemPresentations = []ItemPresentation{
 			{Key: "name", Label: "Name", Kind: "text", Required: true, Placeholder: "Safe combination"},
 			{Key: "file", Label: "Video file", Kind: "file", Required: true, Accept: "video/*"},
 		}},
+	{ID: "file", Label: "File", Plural: "Files", Icon: "file", Group: "media", TitleKey: "name", Primary: "",
+		Blurb: "Any other file: a PDF, an archive, a binary.",
+		Fields: []ItemField{
+			{Key: "name", Label: "Name", Kind: "text", Required: true, Placeholder: "Tax return"},
+			{Key: "file", Label: "File", Kind: "file", Required: true},
+		}},
 }
 
 var presentationByID = func() map[string]ItemPresentation {
@@ -474,7 +480,7 @@ func ItemSubtitle(typeID string, f map[string]any) string {
 		return s("activation_info")
 	case "legal":
 		return s("parties_involved")
-	case "document", "photo", "audio", "video":
+	case "document", "photo", "audio", "video", "file":
 		return fileSubtitle(f)
 	}
 	return ""

@@ -232,3 +232,64 @@ func TestMediaInlineUploadAndDeleteAccount(t *testing.T) {
 		t.Fatalf("read song after delete: %v", err)
 	}
 }
+
+func TestMediaCacheWarmPrefetchAndURLReuse(t *testing.T) {
+	env := fakeEnv(t)
+	ctx := context.Background()
+	_, sa, _, sb := mediaTestDevices(t, env, "perf@example.com")
+	var ma, mb MediaSession
+
+	// 1. Just-uploaded remote photo is warm in the uploader's RAM cache (0 network calls on read).
+	img := testPNG(t, 240, 180)
+	photoID, err := sa.AddMedia(ctx, &ma, writeTemp(t, "fresh.png", img), NewMedia{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := env.auth.Calls()
+	got, _, _, err := sa.ReadMedia(ctx, &ma, photoID, 0, int64(len(img)))
+	if err != nil || !bytes.Equal(got, img) {
+		t.Fatalf("post-upload read: %v", err)
+	}
+	if env.auth.Calls() != before {
+		t.Fatalf("expected 0 network calls reading just-uploaded photo, got %d", env.auth.Calls()-before)
+	}
+
+	// Also add a password-locked photo and a 2-chunk video.
+	lockedID, err := sa.AddMedia(ctx, &ma, writeTemp(t, "secret.png", img), NewMedia{Password: "shh"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	video := bytes.Repeat([]byte("0123456789abcdef"), (MediaChunkSize+4096)/16)
+	videoID, err := sa.AddMedia(ctx, &ma, writeTemp(t, "clip.mp4", video), NewMedia{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustSync(t, sa)
+	mustSync(t, sb)
+
+	// 2. PrefetchMedia warms the unlocked photo and skips the locked photo & >4 MiB video.
+	sb.PrefetchMedia(ctx, &mb, []string{photoID, lockedID, videoID})
+	before = env.auth.Calls()
+	got, _, _, err = sb.ReadMedia(ctx, &mb, photoID, 0, int64(len(img)))
+	if err != nil || !bytes.Equal(got, img) {
+		t.Fatalf("prefetched read: %v", err)
+	}
+	if env.auth.Calls() != before {
+		t.Fatalf("expected 0 network calls after prefetch, got %d", env.auth.Calls()-before)
+	}
+
+	// 3. Multi-chunk read caches presigned URLs across slices: reading chunk 0 caches chunk 1's URL too.
+	if _, _, _, err := sb.ReadMedia(ctx, &mb, videoID, 0, 16); err != nil {
+		t.Fatal(err)
+	}
+	// Resetting clears chunks, URLs and usage; a generation-mismatched store is ignored.
+	gen := mb.Generation()
+	mb.Reset()
+	mb.storeIfGen(gen, "stale:0", []byte("should-not-stick"))
+	if mb.cached("stale:0") != nil {
+		t.Fatal("stale store after Reset must be ignored")
+	}
+	if _, _, ok := mb.CachedUsage(); ok {
+		t.Fatal("Reset must clear cached usage")
+	}
+}

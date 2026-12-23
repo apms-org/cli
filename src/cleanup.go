@@ -196,16 +196,6 @@ func checkOrphanedSpaces(v *Vault) []CleanupIssue {
 func checkDeprecatedFields(v *Vault) []CleanupIssue {
 	var issues []CleanupIssue
 
-	// Check for deprecated AutocompleteWindowDisabled (now always disabled in new versions)
-	if !v.AutocompleteWindowDisabled {
-		issues = append(issues, CleanupIssue{
-			Severity: "info",
-			Section:  "config",
-			Message:  "Autocomplete window protection is not enabled (recommended)",
-			AutoFix:  false,
-		})
-	}
-
 	// Check for empty vault spaces list
 	if len(v.Spaces) == 1 && v.Spaces[0] == "" {
 		issues = append(issues, CleanupIssue{

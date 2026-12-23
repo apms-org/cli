@@ -45,6 +45,7 @@ var bridgeTypeLabels = map[string]string{
 	"photo":       "Photo",
 	"audio":       "Audio",
 	"video":       "Video",
+	"file":        "File",
 }
 
 var bridgeSecretKeys = map[string][]string{
@@ -337,7 +338,7 @@ func bridgeSub(typeID string, f map[string]any) string {
 		return g("activation_info")
 	case "legal":
 		return g("parties_involved")
-	case "document", "photo", "audio", "video":
+	case "document", "photo", "audio", "video", "file":
 		file, ok := f["file"].(map[string]any)
 		if !ok {
 			return ""

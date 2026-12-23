@@ -883,6 +883,12 @@ func (s *desktopServer) pushVersion(id string, f map[string]any) {
 }
 
 func (s *desktopServer) updateItem(id string, f map[string]any, space *string, versioned bool) (src.VaultItemRef, error) {
+	return s.changeItem(id, f, space, versioned, false)
+}
+
+// changeItem is updateItem with the choice to record a restore of an earlier
+// version, in the event log and on the version it replaces.
+func (s *desktopServer) changeItem(id string, f map[string]any, space *string, versioned, restore bool) (src.VaultItemRef, error) {
 	if _, ok := s.vault.FindItem(id); !ok {
 		return src.VaultItemRef{}, rpcErr("not_found", "That item no longer exists.")
 	}
@@ -890,7 +896,14 @@ func (s *desktopServer) updateItem(id string, f map[string]any, space *string, v
 		f = map[string]any{}
 	}
 	before := s.vault.ItemRefs()
-	newRef, prev, err := s.vault.UpdateItem(id, f, space)
+	var newRef src.VaultItemRef
+	var prev map[string]any
+	var err error
+	if restore {
+		newRef, prev, err = s.vault.RestoreItemVersion(id, f)
+	} else {
+		newRef, prev, err = s.vault.UpdateItem(id, f, space)
+	}
 	if err != nil {
 		if errors.Is(err, src.ErrItemExists) {
 			return src.VaultItemRef{}, rpcErr("exists", "Another item with that name already exists in that space.")
@@ -915,6 +928,7 @@ func (s *desktopServer) updateItem(id string, f map[string]any, space *string, v
 		}
 		if changed {
 			s.pushVersion(newRef.ID, prev)
+			s.desktop().Versions[newRef.ID][0].Restored = restore
 		}
 	}
 	return newRef, nil
@@ -1344,7 +1358,7 @@ func hItemRestoreVersion(s *desktopServer, p json.RawMessage) (any, error) {
 			f[k] = v
 		}
 	}
-	ref, err := s.updateItem(in.ID, f, nil, true)
+	ref, err := s.changeItem(in.ID, f, nil, true, true)
 	if err != nil {
 		return nil, err
 	}
@@ -1352,7 +1366,7 @@ func hItemRestoreVersion(s *desktopServer, p json.RawMessage) (any, error) {
 	if err := s.save(note); err != nil {
 		return nil, err
 	}
-	src.LogAction("VAULT_SAVED", note)
+	src.LogAction("VERSION_RESTORED", note)
 	item, _ := s.itemByID(ref.ID)
 	return s.withSnapshot(map[string]any{"item": item}), nil
 }

@@ -693,7 +693,7 @@ func containsString(list []string, s string) bool {
 }
 
 func typePlural(id string) string {
-	names := map[string]string{"password": "logins", "totp": "authenticator codes", "note": "secure notes", "wifi": "Wi-Fi networks", "govid": "government IDs", "medical": "medical records", "travel": "travel documents", "contact": "contacts", "identity": "identities", "recovery": "recovery codes", "apikey": "API keys", "token": "tokens", "ssh_key": "SSH keys", "ssh_config": "SSH hosts", "cloud": "cloud credentials", "k8s": "Kubernetes secrets", "docker": "Docker registries", "cicd": "CI/CD secrets", "certificate": "certificates", "banking": "cards and accounts", "license": "software licenses", "legal": "legal contracts", "document": "documents", "photo": "photos", "audio": "audio files", "video": "videos"}
+	names := map[string]string{"password": "logins", "totp": "authenticator codes", "note": "secure notes", "wifi": "Wi-Fi networks", "govid": "government IDs", "medical": "medical records", "travel": "travel documents", "contact": "contacts", "identity": "identities", "recovery": "recovery codes", "apikey": "API keys", "token": "tokens", "ssh_key": "SSH keys", "ssh_config": "SSH hosts", "cloud": "cloud credentials", "k8s": "Kubernetes secrets", "docker": "Docker registries", "cicd": "CI/CD secrets", "certificate": "certificates", "banking": "cards and accounts", "license": "software licenses", "legal": "legal contracts", "document": "documents", "photo": "photos", "audio": "audio files", "video": "videos", "file": "files"}
 	if n, ok := names[id]; ok {
 		return n
 	}
@@ -701,7 +701,7 @@ func typePlural(id string) string {
 }
 
 func TypeLabel(id string) string {
-	names := map[string]string{"password": "Login", "totp": "Authenticator", "note": "Secure note", "wifi": "Wi-Fi", "govid": "Government ID", "medical": "Medical record", "travel": "Travel", "contact": "Contact", "identity": "Identity", "recovery": "Recovery codes", "apikey": "API key", "token": "Token", "ssh_key": "SSH key", "ssh_config": "SSH host", "cloud": "Cloud credentials", "k8s": "Kubernetes", "docker": "Docker registry", "cicd": "CI/CD secret", "certificate": "Certificate", "banking": "Card or account", "license": "Software license", "legal": "Legal contract", "document": "Document", "photo": "Photo", "audio": "Audio", "video": "Video"}
+	names := map[string]string{"password": "Login", "totp": "Authenticator", "note": "Secure note", "wifi": "Wi-Fi", "govid": "Government ID", "medical": "Medical record", "travel": "Travel", "contact": "Contact", "identity": "Identity", "recovery": "Recovery codes", "apikey": "API key", "token": "Token", "ssh_key": "SSH key", "ssh_config": "SSH host", "cloud": "Cloud credentials", "k8s": "Kubernetes", "docker": "Docker registry", "cicd": "CI/CD secret", "certificate": "Certificate", "banking": "Card or account", "license": "Software license", "legal": "Legal contract", "document": "Document", "photo": "Photo", "audio": "Audio", "video": "Video", "file": "File"}
 	if n, ok := names[id]; ok {
 		return n
 	}
