@@ -14,6 +14,8 @@
 
 `pm` is the command line and vault engine of APM. Your secrets live in one encrypted file on your computer. No account is needed.
 
+https://github.com/user-attachments/assets/c2938034-48a1-4204-bcaa-6c74904b64b0
+
 ## Features
 
 <table>
