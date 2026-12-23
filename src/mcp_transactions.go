@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -92,7 +93,8 @@ func lockMCPFile(path string) (func(), error) {
 			_ = f.Close()
 			return func() { _ = os.Remove(lockPath) }, nil
 		}
-		if !os.IsExist(err) {
+		// Windows reports a lock file that is still being deleted as access denied.
+		if !os.IsExist(err) && !(runtime.GOOS == "windows" && os.IsPermission(err)) {
 			return nil, err
 		}
 		// A holder that crashed leaves its lock behind; no operation holds it

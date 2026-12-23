@@ -37,7 +37,18 @@ func startPairedServe(t *testing.T, dir, harness, clientName string) *mcpServeHa
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	serverT, clientT := mcp.NewInMemoryTransports()
-	go func() { _ = ServeMCP(MCPServeOptions{Harness: harness}, vaultPath, serverT) }()
+	served := make(chan struct{})
+	go func() {
+		defer close(served)
+		_ = ServeMCP(MCPServeOptions{Harness: harness}, vaultPath, serverT)
+	}()
+	// The server still writes its state while it winds down; let it finish before the temp dir goes.
+	t.Cleanup(func() {
+		select {
+		case <-served:
+		case <-time.After(5 * time.Second):
+		}
+	})
 	client := mcp.NewClient(&mcp.Implementation{Name: clientName, Version: "2.1.0"}, nil)
 	session, err := client.Connect(ctx, clientT, nil)
 	if err != nil {

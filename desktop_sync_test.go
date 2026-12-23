@@ -139,6 +139,11 @@ func TestDesktopSyncFlow(t *testing.T) {
 		t.Fatal("account.changed not emitted")
 	}
 	st = asStatus(t, mustRPC(t, a, "sync.now", nil))
+	// Sign-up also starts a background cycle, which may still be running.
+	for end := time.Now().Add(10 * time.Second); st.Sync.State == src.SyncStateSyncing && time.Now().Before(end); {
+		time.Sleep(50 * time.Millisecond)
+		st = asStatus(t, mustRPC(t, a, "account.status", nil))
+	}
 	if st.Sync.State != src.SyncStateIdle || st.Sync.LastSync == 0 {
 		t.Fatalf("after sync.now: %+v", st.Sync)
 	}
