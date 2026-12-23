@@ -48,7 +48,7 @@ func newDesktopEnv(t *testing.T) *desktopEnv {
 	for _, kv := range os.Environ() {
 		key := strings.SplitN(kv, "=", 2)[0]
 		switch key {
-		case "HOME", "TMPDIR", "APM_SESSION_ID", "APM_EPHEMERAL_ID", "APM_VAULT_PATH", "APM_STATE_DIR", "APM_ACTOR", "APM_CONTEXT":
+		case "HOME", "TMPDIR", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_DATA_HOME", "APM_SESSION_ID", "APM_EPHEMERAL_ID", "APM_VAULT_PATH", "APM_STATE_DIR", "APM_ACTOR", "APM_CONTEXT":
 			continue
 		}
 		base = append(base, kv)
