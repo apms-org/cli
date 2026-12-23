@@ -29,7 +29,7 @@ import (
 // extension sends the same requests over stdio. pm extension link registers pm
 // with the browser and approves the extension once.
 
-const nativeHostName = "dev.apm.bridge"
+const nativeHostName = "com.aaravmaloo.apm.bridge"
 
 // apmExtensionID is pinned by the manifest key in extension/chrome/scripts.
 const apmExtensionID = "ioooalainhfihaebgpbmngoaojmfdlac"

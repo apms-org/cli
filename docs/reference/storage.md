@@ -64,7 +64,7 @@ Created when the autofill daemon starts. Contains the PID, loopback address, bea
 
 ## Browser Bridge and Website Icons
 
-These live in the APM config directory: `~/Library/Application Support/apm/` on macOS, `~/.config/apm/` on Linux, `%AppData%\apm\` on Windows. `pm extension link` also writes `dev.apm.bridge.json` into each browser's `NativeMessagingHosts` folder (on Windows, into `native-messaging\` here, with a registry key under `HKCU\Software\<browser>\NativeMessagingHosts`).
+These live in the APM config directory: `~/Library/Application Support/apm/` on macOS, `~/.config/apm/` on Linux, `%AppData%\apm\` on Windows. `pm extension link` also writes `com.aaravmaloo.apm.bridge.json` into each browser's `NativeMessagingHosts` folder (on Windows, into `native-messaging\` here, with a registry key under `HKCU\Software\<browser>\NativeMessagingHosts`).
 
 | File                    | Purpose                                                           |
 | :---------------------- | :---------------------------------------------------------------- |
