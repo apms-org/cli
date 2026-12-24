@@ -123,7 +123,15 @@ Also here: **APM Sync** (`pm account`, `pm sync`), optional end-to-end encrypted
 
 ## Install
 
-Download the archive for your computer from the [latest release](https://github.com/apms-org/cli/releases/latest), unpack it and rename the program to `pm`.
+With [Homebrew](https://brew.sh), on macOS and Linux:
+
+```sh
+brew install aaravmaloo/tap/pm
+```
+
+Update later with `brew upgrade pm`.
+
+Or download the archive for your computer from the [latest release](https://github.com/apms-org/cli/releases/latest), unpack it and rename the program to `pm`.
 
 | | Apple silicon / ARM64 | Intel / x64 |
 |---|---|---|

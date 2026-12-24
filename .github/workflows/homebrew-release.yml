@@ -46,17 +46,6 @@ jobs:
           echo "tag=$VERSION" >> "$GITHUB_OUTPUT"
           echo "version=${VERSION#v}" >> "$GITHUB_OUTPUT"
 
-      - name: Calculate Source SHA256
-        id: sha
-        run: |
-          TAG="${{ steps.version.outputs.tag }}"
-          URL="https://github.com/aaravmaloo/apm/archive/refs/tags/${TAG}.tar.gz"
-          echo "==> Downloading source tarball..."
-          curl -L -s "$URL" -o source.tar.gz
-          SHA=$(sha256sum source.tar.gz | awk '{print $1}')
-          echo "sha256=$SHA" >> "$GITHUB_OUTPUT"
-          echo "==> Source SHA256: $SHA"
-
       - name: Checkout Homebrew Tap
         uses: actions/checkout@v4
         with:
@@ -66,25 +55,37 @@ jobs:
 
       - name: Update Formula
         working-directory: tap
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.version.outputs.tag }}
         run: |
-          TAG="${{ steps.version.outputs.tag }}"
-          SHA="${{ steps.sha.outputs.sha256 }}"
+          sed -i "s/^  version \".*\"/  version \"${TAG#v}\"/" Formula/pm.rb
+          sed -i -E "s#/download/[^/]+/apm-.+-(darwin|linux)_#/download/${TAG}/apm-${TAG}-\1_#" Formula/pm.rb
 
-          # Replace url and sha256 in Formula/apm.rb
-          sed -i "s|url \".*\"|url \"https://github.com/aaravmaloo/apm/archive/refs/tags/${TAG}.tar.gz\"|" Formula/apm.rb
-          sed -i "s|sha256 \".*\"|sha256 \"${SHA}\"|" Formula/apm.rb
+          # Each url line in the formula is followed by its sha256 line.
+          for PLATFORM in darwin_arm64 darwin_amd64 linux_arm64 linux_amd64; do
+            SHA=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets \
+              --jq ".assets[] | select(.name == \"apm-${TAG}-${PLATFORM}.tar.gz\") | .digest | ltrimstr(\"sha256:\")")
+
+            if [ -z "$SHA" ]; then
+              echo "Release $TAG has no $PLATFORM archive."
+              exit 1
+            fi
+
+            sed -i "/${PLATFORM}.tar.gz/{n;s/sha256 \".*\"/sha256 \"${SHA}\"/}" Formula/pm.rb
+          done
 
       - name: Commit and Push to Tap
         working-directory: tap
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add Formula/apm.rb
+          git add Formula/pm.rb
 
           if git diff --cached --quiet; then
             echo "No Homebrew formula changes."
             exit 0
           fi
 
-          git commit -m "Update apm to ${{ steps.version.outputs.tag }}"
+          git commit -m "Update pm to ${{ steps.version.outputs.tag }}"
           git push
