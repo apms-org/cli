@@ -4,7 +4,6 @@ on:
   workflow_run:
     workflows:
       - Build & Release
-      - release.yml
     types:
       - completed
   workflow_dispatch:
@@ -16,7 +15,7 @@ on:
 jobs:
   publish:
     if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
-    runs-on: windows-latest
+    runs-on: ubuntu-latest
 
     steps:
       - name: Resolve version
@@ -46,10 +45,30 @@ jobs:
 
           echo "tag=$VERSION" >> "$GITHUB_OUTPUT"
 
+      - name: Install komac
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release download v2.17.2 --repo russellbanks/Komac --pattern "komac-*-x86_64-unknown-linux-gnu.tar.gz" --output - | sudo tar -xz -C /usr/local/bin
+          komac --version
+
       - name: Publish to WinGet
-        uses: vedantmgoyal9/winget-releaser@v2
-        with:
-          identifier: aaravmaloo.apm
-          installers-regex: '.*-windows_amd64\.zip$'
-          release-tag: ${{ steps.version.outputs.tag }}
-          token: ${{ secrets.WINGET_TOKEN }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.WINGET_TOKEN }}
+          KOMAC_FORK_OWNER: aaravmaloo
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          DOWNLOADS="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG"
+
+          komac sync-fork
+          komac update aaravmaloo.pm --version "${TAG#v}" \
+            --urls "$DOWNLOADS/apm-$TAG-windows_amd64.zip" "$DOWNLOADS/apm-$TAG-windows_arm64.zip" \
+            --release-notes-url "https://github.com/$GITHUB_REPOSITORY/releases/tag/$TAG" \
+            --exit --output manifests
+
+          # komac drops the pm alias, and fills the tags and release notes from GitHub.
+          cd "manifests/manifests/a/aaravmaloo/pm/${TAG#v}"
+          yq -i '.Installers[].NestedInstallerFiles[].PortableCommandAlias = "pm"' aaravmaloo.pm.installer.yaml
+          yq -i 'del(.ReleaseNotes) | .Tags = ["cli", "passkeys", "password-manager", "privacy", "security", "terminal", "totp", "vault"]' aaravmaloo.pm.locale.en-US.yaml
+
+          komac submit --yes .
